@@ -293,11 +293,11 @@ plot(rhf[[13]],main=paste("Relative humidity",terra::time(rhf)[[13]]))
 
 ### Longwave radiation downscale
 
-Longwave downscaling accounts for the effects of terrain on the skyview.
+Longwave downscaling accounts for the effects of temperature and humidity on sky emissivity, and of terrain on the skyview.
 
 ```{r lw-dscale}
 tmean_c<-(climdata$tmin+climdata$tmax)/2
-lwrad<-lwdownscale(lwrad=climdata$lwrad,tc=tmean_c,tcf=tmean, climdata$tme, dtmf=dtmf, dtmc=climdata$dtm, skyview, terrainshade=TRUE)
+lwrad<-lwdownscale(lwrad=climdata$lwrad,tc=tmean_c,tcf=tmean,rh=climdata$relhum,rhf=rhf,tme=climdata$tme,dtmf=dtmf,dtmc=climdata$dtm,skyview=skyview,terrainshade=TRUE)
                    
 plot(lwrad[[13]],main=paste("LW downward radiation",terra::time(lwrad)[[13]]))
 ```

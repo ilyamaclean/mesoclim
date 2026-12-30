@@ -394,25 +394,25 @@ swrad_dailytohourly <- function(radsw, tme=NA, r = NA, clearsky = NA,  adjust = 
 # ~~~~~~~~~~~~ Downward longwave radiation downscale ~~~~~~~~~~~~~~~~~~~~~~~~ #
 # ============================================================================ #
 #' @title Daily to hourly downward longwave radiation
-#' @description Derives an array or spatraster of hourly effective downward longwave radiation values.
+#' @description Derives hourly downward longwave radiation from daily means using hourly
+#' temperature and humidity.
 #'
-#' @param lw - an array of daily mean sky-emissivity values values (0-1)
-#' @param dtm - digital elevation spatraster
-#' @param hrtemps - hourly temperature data for corresponding period as lw
-#' @param hrrh - hourly relative humidity data for corresponding period as lw
-#' @param hrpres - hourly atmospheric pressure data for corresponding period as lw
-#' @param tme - POSIXlt object of dates corresponding to radsw
-#' @param adjust  - optional logical which if TRUE ensures that, after interpolation, returned
-#'          hourly values, when averaged to daily, match the input
+#' @param lw daily mean downward longwave radiation (W/m^2) as SpatRaster, array or vector
+#' @param hrtemps hourly temperature data (deg C) for corresponding period as lw
+#' @param hrrh hourly relative humidity data (percentage) for corresponding period as lw
+#' @param tme POSIXlt object of dates corresponding to lw. Only used to set the times of
+#' SpatRaster outputs, and taken from `lw` if NA.
+#' @param adjust optional logical which if TRUE ensures that returned hourly values, when
+#' averaged to daily, match the input. If FALSE, values of `lw` are ignored and clear-sky
+#' longwave radiation is returned.
 #'
-#' @return an array of hourly downward long wave radiation
+#' @return hourly downward longwave radiation (W/m^2) in the same format as `lw`
 #' @export
 #' @details
-#'  Effective sky emissvity can be used to calaculate downward longwave radiation (Lwd).
-#'  The formula is Lwd = skyem * Lwu where Lwu is upward longwave radiation given
-#'  by Lwu=0.97*5.67*10**-8*(tc+273.15). Here tc is average surface temperature (deg C))
-#'  but an adequate approximation is derived if substituted by air temperature.
-#'  TO DO - Option of providing cloud cover data to correct sky emissivity values??
+#'  Clear-sky longwave radiation is calculated as `skyem*5.67*10^-8*(tc+273.15)^4`, where `skyem` is
+#'  clear-sky emissivity derived from temperature and humidity as in [lwdownscale()]. If
+#'  `adjust = TRUE` it is multiplied by the ratio of daily input to daily mean clear-sky
+#'  radiation, which represents the effect of cloud.
 #' @keywords temporal
 #' @examples
 #' climdaily<-read_climdata(ukcpinput)
@@ -422,13 +422,13 @@ swrad_dailytohourly <- function(radsw, tme=NA, r = NA, clearsky = NA,  adjust = 
 #' hrtemps<-temp_dailytohourly(climdaily$tmin, climdaily$tmax, srte = 0.09)
 #' hrpres<-pres_dailytohourly(climdaily$pres)
 #' hrrh <- hum_dailytohourly(climdaily$relhum, climdaily$tmin, climdaily$tmax,hrtemps,climdaily$pres, hrpres,relmin = 10)
-#' lwdhr<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, hrpres=hrpres, adjust = TRUE)
+#' lwdhr<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, adjust = TRUE)
 #' cell_lw<-t(terra::extract(lwdhr,matrix(c(175000,40000),ncol=2)))
 #' matplot(x=lubridate::as_datetime(terra::time(lwdhr)),y=cell_lw, type = "l", lty = 1)
 #' # ========================================================================= #
 #' # ~~~~~~~~~~~~~~~~~~~~ input provided as 3D array ======================= #
 #' # ========================================================================= #
-#' hrlw <- lw_dailytohourly(lw=mesoclim:::.is(climdaily$lwrad), hrtemps=mesoclim:::.is(hrtemps), hrrh=mesoclim:::.is(hrrh), hrpres=mesoclim:::.is(hrpres), tme=climdaily$tme,adjust = TRUE)
+#' hrlw <- lw_dailytohourly(lw=mesoclim:::.is(climdaily$lwrad), hrtemps=mesoclim:::.is(hrtemps), hrrh=mesoclim:::.is(hrrh), tme=climdaily$tme,adjust = TRUE)
 #' cell_lw<-hrlw[3,4,]
 #' hr_tme<-as.POSIXlt(unlist(lapply(climdaily$tme,FUN=function(x) x+(60*60*c(0:23)) )))
 #' matplot(x=as.numeric(hr_tme),y=cell_lw, type = "l", lty = 1)
@@ -437,38 +437,16 @@ swrad_dailytohourly <- function(radsw, tme=NA, r = NA, clearsky = NA,  adjust = 
 #' # ========================================================================= #
 #' lw<-unlist(terra::global(climdaily$lwrad,mean))
 #' hrt<-unlist(terra::global(hrtemps,mean))
-#' hrp<-unlist(terra::global(hrpres,mean))
 #' hrh<-unlist(terra::global(hrrh,mean))
 #' tme<-as.POSIXlt(terra::time(climdaily$swrad))
-#' hrlw <- lw_dailytohourly(lw=lw, hrtemps=hrt, hrrh=hrh, hrpres=hrp, tme=tme, adjust = TRUE)
+#' hrlw <- lw_dailytohourly(lw=lw, hrtemps=hrt, hrrh=hrh, tme=tme, adjust = TRUE)
 #' hr_tme<-as.POSIXlt(unlist(lapply(tme,FUN=function(x) x+(60*60*c(0:23)) )))
 #' # Plot results to compare
 #' matplot(x=as.numeric(hr_tme),y=hrlw, type = "l", lty = 1)
-lw_dailytohourly <- function(lw, hrtemps, hrrh, hrpres, tme=NA,  adjust = TRUE) {
-  if(inherits(lw, "SpatRaster")){
-    if(inherits(tme,"logical")) tme<-as.POSIXlt(terra::time(lw))
-    out<-'SpatRaster'
-    tem<-lw[[1]]
-  } else if(inherits(lw, "array")) out<-'array' else if(inherits(lw, c("integer","numeric"))) out<-"vector"
+lw_dailytohourly <- function(lw, hrtemps, hrrh, tme=NA,  adjust = TRUE) {
+  hrtemps<-.is(hrtemps)
+  lwdhr<-.clearskyem(hrtemps,.is(hrrh))*.lwup(hrtemps,em=1)
 
-  # Calculate LW up
-  lwup<-.lwup(.is(hrtemps)) #= .lwup function 0.97*5.67*10**-8*(tc+273.15)# where tc = average surface temperature approximated by tair (hrly or daily)
-
-  # Calculate sky emissivity
-  ea<-converthumidity(.is(hrrh),intype = "relative", outtype = "vapour pressure", tc = .is(hrtemps), pk = .is(hrpres))
-  tdp<-.dewpoint(ea,.is(hrtemps))
-  #skyem = 5.31 x 10^-13 * T_air^2 # swindon
-  skyem<- 0.787 + 0.764 * log((tdp+273.15) / 273.15) # Clear sky em from clark and allen - Tdp= dewpoint temperature
-
-  # Adjust skyem for cloud cover N if supplied?
-  # skyem <- skyem * (1 + (0.0224*N) - (0.0035*N^2) + (0.00028*N^3))
-
-  # Calculate LW down from skyem and LW up
-  lwdhr <- skyem * lwup
-
-  ## ADJUST removes special dimension eg to temperature etc??
-  # plot(.rast(lwdhr,daily100m$lwrad[[1]])[[1:12]] )
-  #lwhr <- .daytohour(.is(lw))
   if (adjust) {
     lwdd <- .hourtoday(lwdhr)
     mult <- .is(lw) / lwdd
@@ -477,14 +455,10 @@ lw_dailytohourly <- function(lw, hrtemps, hrrh, hrpres, tme=NA,  adjust = TRUE) 
     lwdhr <- lwdhr * mult
   }
 
-  tmeh <- as.POSIXlt(seq(tme[1],tme[length(tme)]+23*3600, by = 3600))
-  yr<-tme$year[2]
-  sel<-which(tmeh$year==yr)
-  if(out %in% c('SpatRaster','array')) lwdhr<-lwdhr[,,sel] else lwdhr<-lwdhr[sel]
-
-  if(out=='SpatRaster'){
-    lwdhr<-.rast(lwdhr,tem)
-    time(lwdhr) <- tmeh
+  if(inherits(lw, "SpatRaster")){
+    if(inherits(tme,"logical")) tme<-as.POSIXlt(terra::time(lw))
+    lwdhr<-.rast(lwdhr,lw[[1]])
+    terra::time(lwdhr) <- as.POSIXlt(seq(tme[1],tme[length(tme)]+23*3600, by = 3600))
   }
   return(lwdhr)
 }
@@ -882,7 +856,7 @@ temporaldownscale<-function(climdaily, adjust = TRUE, clearsky=NA, srte = 0.09, 
   hrsw<-swrad_dailytohourly(radsw=climdaily$swrad, clearsky = clearsky,  adjust=adjust)
 
   # LW radiation
-  hrlw<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, hrpres=hrpres, adjust=adjust)
+  hrlw<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, adjust=adjust)
 
   # Precipitation
   hrprec<-prec_dailytohourly(climdaily$prec, dailyraincut=noraincut)

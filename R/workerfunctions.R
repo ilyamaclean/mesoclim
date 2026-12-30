@@ -306,6 +306,15 @@
   }
   estl
 }
+#' @title Calculate clear-sky emissivity
+#' @param tc air temperature (deg C) as SpatRaster, array or vector
+#' @param rh relative humidity (percentage) in same format as `tc`
+#' @noRd
+.clearskyem<-function(tc, rh) {
+  if(inherits(rh,"SpatRaster")) rh<-terra::clamp(rh,0,100) else rh<-pmin(pmax(rh,0),100)
+  ea<-.satvap(tc)*rh/100 # kPa
+  0.23+0.443*(ea*1000/(tc+273.15))^(1/8)
+}
 #' @title Calculates the astronomical Julian day
 #'@noRd
 .jday <- function(tme) {
@@ -1333,21 +1342,6 @@ calculate_z0<-function(x){
 # ============================================================================ #
 # ~~~~~~~~~ Climate processing worker functions here ~~~~~~~~~~~~~~~~~~~~~~~~~ #
 # ============================================================================ #
-#' @title Calculate dewpoint
-#' @noRd
-.dewpoint <- function(ea, tc) {
-  e0<-611.2/1000
-  L<-(2.501*10^6)-(2340*tc)
-  it<-1/273.15-(461.5/L)*log(ea/e0)
-  Tdew<-1/it-273.15
-  e0<-610.78/1000
-  L<-2.834*10^6
-  it<-1/273.15-(461.5/L)*log(ea/e0)
-  Tfrost<-1/it-273.15
-  sel<-which(Tdew<0)
-  Tdew[sel]<-Tfrost[sel]
-  Tdew
-}
 #' @title Calculates average daily clear sky radiation over all pixels of a SpatRaster object and all days in tme
 #' @param tme - a POSIXlt object of dates
 #' @param r - a single layer terra::SpatRaster object, a 2D aray or a vector/numeric of latitude of location(s)
