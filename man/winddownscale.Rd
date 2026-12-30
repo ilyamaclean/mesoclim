@@ -47,7 +47,7 @@ extend at least one \code{dtmc} grid cell beyond \code{dtmf}. Elevations must be
 The coordinate reference system of \code{dtmf} must be such that x and y are also in metres.
 \code{dtmm} and \code{dtmc} are reprojected to match the coordinate reference system of \code{dtmf}.
 To enhance computational efficiency, Wind direction is assumed constant over the extent of
-\code{dtmf}.
+\code{dtmf}, using the speed-weighted direction at its centre.
 }
 \examples{
 climdata<-read_climdata(mesoclim::ukcpinput)

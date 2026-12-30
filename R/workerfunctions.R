@@ -930,11 +930,7 @@ calculate_z0<-function(x){
   tst<-min(lsm,na.rm=T)
   if (tst < 1) { # only apply coastal effects if there are coastal area
     # slot in wind speeds
-    if(!inherits(wdir,"SpatRaster")) wdr<-.rast(wdir,dtmc) else wdr<-wdir
-    ew<-ext(wdr)
-    xy<-data.frame(x=(ew$xmin+ew$xmax)/2,y=(ew$ymin+ew$ymax)/2)
-    wdir<-as.numeric(extract(wdr,xy))[-1]
-    if (is.na(wdir[1])) wdir<-apply(.is(wdr),3,median,na.rm=TRUE)
+    wdir<-.centrewinddir(wdir,dtmc,dtmf)
     # Calculate array land-sea ratios for every hour
     i<-round(wdir/(360/ndir))%%ndir
     lsr<-lsr2[,,i+1]
@@ -1169,6 +1165,32 @@ calculate_z0<-function(x){
   ll <- sf::st_transform(xy, 4326)
   ll <- data.frame(lat = sf::st_coordinates(ll)[2], long = sf::st_coordinates(ll)[1])
   return(ll)
+}
+#' @title Wind direction at the centre of a fine-resolution grid
+#' @param wdir coarse-resolution wind directions (decimal degrees) as a SpatRaster or array
+#' @param dtmc coarse-resolution SpatRaster matching `wdir`
+#' @param target SpatRaster at whose centre wind direction is required
+#' @param wspeed coarse-resolution wind speeds used to weight directions. Unweighted if 1.
+#' @return numeric vector of wind directions, one per timestep
+#' @details Interpolates eastward and northward components, so directions either side of
+#' north average correctly. Uses the mean over all cells if the centre value is missing.
+#' @noRd
+.centrewinddir<-function(wdir,dtmc,target,wspeed=1) {
+  if(!inherits(wdir,"SpatRaster")) wdir<-.rast(wdir,dtmc)
+  if(is.array(wspeed)) wspeed<-.rast(wspeed,dtmc)
+  e<-as.vector(ext(target))
+  xy<-vect(cbind(mean(e[1:2]),mean(e[3:4])),crs=crs(target))
+  if(crs(wdir)!=crs(target)) xy<-project(xy,crs(wdir))
+  centre<-function(r) {
+    v<-as.numeric(extract(r,xy,method="bilinear",ID=FALSE))
+    list(v=v,m=global(r,"mean",na.rm=TRUE)[,1])
+  }
+  u<-centre(wspeed*sin(wdir*pi/180))
+  v<-centre(wspeed*cos(wdir*pi/180))
+  s<-is.na(u$v)|is.na(v$v)
+  u$v[s]<-u$m[s]
+  v$v[s]<-v$m[s]
+  (atan2(u$v,v$v)*180/pi)%%360
 }
 # ============================================================================ #
 # ~~~~~~~~~ Climate processing worker functions here ~~~~~~~~~~~~~~~~~~~~~~~~~ #

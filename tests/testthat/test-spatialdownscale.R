@@ -165,3 +165,26 @@ test_that("cold-air drainage tests wind at the output temperature height", {
   }
   expect_lt(terra::global(run(TRUE) - run(FALSE), "min", na.rm = TRUE)[1, 1], -0.05)
 })
+
+test_that("winddownscale uses wind direction at the centre of the fine grid", {
+  grid <- function(v, n, e) terra::rast(matrix(v, n, n), extent = terra::ext(e), crs = "EPSG:27700")
+  dtmc <- grid(0, 4, c(0, 4000, 0, 4000))
+  dtmf <- grid(0, 10, c(2500, 3500, 2500, 3500))
+  # Coefficients identify the direction sector: 1 = N, 2 = NE ... 8 = NW
+  sector <- function(direction, speed = 5) {
+    wind <- c(dtmc * 0 + speed, dtmc * 0 + speed)
+    terra::time(wind) <- as.POSIXct(c("2018-05-01", "2018-05-02"), tz = "UTC")
+    wca <- array(rep(1:8, each = 100), dim = c(10, 10, 8))
+    out <- winddownscale(wind, c(direction, direction), dtmf, dtmf, dtmc, wca = wca, zi = 2, zo = 2)
+    layer_means(out / 5)[1]
+  }
+  # Mean direction either side of north
+  expect_equal(sector(grid(rep(c(350, 10), 8), 4, c(0, 4000, 0, 4000))), 1)
+  # Local rather than regional direction
+  west_east <- grid(rep(c(180, 180, 90, 90), each = 4), 4, c(0, 4000, 0, 4000))
+  expect_equal(sector(west_east), 3)
+  # Missing at the centre
+  missing <- grid(rep(c(350, 10), 8), 4, c(0, 4000, 0, 4000))
+  missing[terra::cellFromXY(missing, cbind(c(2500, 3500, 2500, 3500), c(2500, 2500, 3500, 3500)))] <- NA
+  expect_equal(sector(missing), 1)
+})

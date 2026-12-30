@@ -247,7 +247,7 @@ coastalexposure <- function(landsea, e, wdir) {
 Tpsdownscale<-function(r, dtmc, dtmf, method = "normal", fast = TRUE) {
   # Extract values data.frame
   if (crs(dtmc) != crs(dtmf)) dtmc<-project(dtmc,crs(dtmf))
-  if (crs(r) != crs(r)) r<-project(dtmc,crs(dtmf))
+  if (crs(r) != crs(dtmf)) r<-project(r,crs(dtmf))
   xy<-data.frame(xyFromCell(dtmc, 1:ncell(dtmc)))
   z<-as.vector(extract(dtmc,xy)[,2])
   xyz <- cbind(xy,z)
