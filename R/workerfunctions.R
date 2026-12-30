@@ -448,12 +448,11 @@
   ca<-.is(csfc)
   cmean<-apply(ca,c(1,2),mean,na.rm=TRUE)
   # logit transform
-  s0<-which(cmean==0)
-  s1<-which(cmean==1)
-  lc<-log(cmean/(1-cmean))
-  lc[is.infinite(lc)]<-NA
-  lc[s0]<-min(lc,na.rm=TRUE)
-  lc[s1]<-max(lc,na.rm=TRUE)
+  logit<-function(x) {
+    x<-pmin(pmax(x,0.001),0.999)
+    log(x/(1-x))
+  }
+  lc<-logit(cmean)
   # resample
   lc<-.resample(.rast(lc,dtmc),dtmf)
   # Apply elevation adjustment to mean
@@ -467,13 +466,7 @@
   mu<-.rta(mu,dim(csfc)[3])
   # Calculated individual logit transoformed radiation
   cf<-.resample(csfc,dtmf)
-  cf<-.is(cf)
-  s0<-which(cf==0)
-  s1<-which(cf==1)
-  cf<-log((cf)/(1-cf))
-  cf[is.infinite(cf)]<-NA
-  cf[s0]<-min(cf,na.rm=TRUE)
-  cf[s1]<-max(cf,na.rm=TRUE)
+  cf<-logit(.is(cf))
   cf<-cf+mu
   # Back transform
   cf<-1/(1+exp(-cf))

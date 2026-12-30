@@ -12,7 +12,8 @@ swdownscale(
   patchsim = FALSE,
   nsim = dim(swrad)[3],
   hor = NA,
-  terrainshade = FALSE
+  terrainshade = FALSE,
+  skyview = NA
 )
 }
 \arguments{
@@ -38,6 +39,9 @@ are temporally interpolated (see details).}
 for terrain shading. If TRUE, total downward shortwave radiation is partioned into its
 direct and diffuse components, the latter adjusted by sky view and the former set
 to zero if the sun is below the horizon, which is computed explicitly.}
+
+\item{skyview}{optional SpatRaster of sky view factors (0-1) matching \code{dtmf}, as returned by
+\code{\link[=calculate_terrain_shading]{calculate_terrain_shading()}}. Calculated if NA. Ignored if \code{terrainshade = FALSE}.}
 }
 \value{
 if \code{terrainshade = FALSE} a multi-layer SpatRast of total shortwave radiation

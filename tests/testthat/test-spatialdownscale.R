@@ -78,3 +78,44 @@ test_that("spatialdownscale passes humidity to lwdownscale", {
     ignore_attr = TRUE, tolerance = 1e-5
   )
 })
+
+sw_inputs <- function(relief = 1, days = 3) {
+  climdata <- read_climdata(mesoclim::ukcpinput)
+  tme <- as.POSIXlt(climdata$tme)[seq_len(days)]
+  swrad <- .rast(.is(climdata$swrad)[, , seq_len(days)], climdata$dtm)
+  terra::time(swrad) <- as.POSIXct(tme)
+  dtmf <- terra::rast(system.file("extdata/dtms/dtmf.tif", package = "mesoclim"))
+  list(swrad = swrad, tme = tme, dtmf = terra::aggregate(dtmf, 4) * relief, dtmc = climdata$dtm)
+}
+
+test_that("daily shortwave matches the hourly route on gentle and steep terrain", {
+  for (relief in c(1, 8)) {
+    inputs <- sw_inputs(relief)
+    daily <- do.call(swdownscale, c(inputs, terrainshade = TRUE))
+    hourly_inputs <- inputs
+    hourly_inputs$swrad <- swrad_dailytohourly(inputs$swrad, tme = inputs$tme)
+    hourly_inputs$tme <- as.POSIXlt(terra::time(hourly_inputs$swrad))
+    hourly <- do.call(swdownscale, c(hourly_inputs, terrainshade = TRUE))
+    rmse <- function(a, b) sqrt(mean((terra::values(a) - terra::values(.hourtoday(b)))^2, na.rm = TRUE))
+    expect_lt(rmse(daily$drf, hourly$drf), 2)
+    expect_lt(rmse(daily$swf, hourly$swf), 2)
+  }
+})
+
+test_that("swdownscale keeps radiation above the clear-sky value", {
+  inputs <- sw_inputs()
+  inputs$dtmf <- inputs$dtmf * 0
+  inputs$dtmc <- inputs$dtmc * 0
+  inputs$swrad <- inputs$swrad * 0 + 500
+  terra::time(inputs$swrad) <- as.POSIXct(inputs$tme)
+  expect_equal(layer_means(do.call(swdownscale, inputs)$swf), rep(500, 3), tolerance = 0.005)
+  shaded <- do.call(swdownscale, c(inputs, terrainshade = TRUE))
+  expect_equal(layer_means(shaded$swf), rep(500, 3), tolerance = 0.01)
+})
+
+test_that("swdownscale uses a supplied sky view", {
+  inputs <- sw_inputs()
+  full <- do.call(swdownscale, c(inputs, terrainshade = TRUE, skyview = inputs$dtmf * 0 + 1))
+  half <- do.call(swdownscale, c(inputs, terrainshade = TRUE, skyview = inputs$dtmf * 0 + 0.5))
+  expect_equal(terra::values(half$drf), terra::values(full$drf) / 2, ignore_attr = TRUE)
+})
