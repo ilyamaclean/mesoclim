@@ -133,7 +133,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // hourlytempm
-NumericMatrix hourlytempm(NumericMatrix tmn, NumericMatrix tmx, std::vector<int> year, std::vector<int> month, std::vector<int> day, std::vector<int> lat, std::vector<int> lon, double srte);
+NumericMatrix hourlytempm(NumericMatrix tmn, NumericMatrix tmx, std::vector<int> year, std::vector<int> month, std::vector<int> day, std::vector<double> lat, std::vector<double> lon, double srte);
 RcppExport SEXP _mesoclim_hourlytempm(SEXP tmnSEXP, SEXP tmxSEXP, SEXP yearSEXP, SEXP monthSEXP, SEXP daySEXP, SEXP latSEXP, SEXP lonSEXP, SEXP srteSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -143,8 +143,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< std::vector<int> >::type year(yearSEXP);
     Rcpp::traits::input_parameter< std::vector<int> >::type month(monthSEXP);
     Rcpp::traits::input_parameter< std::vector<int> >::type day(daySEXP);
-    Rcpp::traits::input_parameter< std::vector<int> >::type lat(latSEXP);
-    Rcpp::traits::input_parameter< std::vector<int> >::type lon(lonSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type lat(latSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type lon(lonSEXP);
     Rcpp::traits::input_parameter< double >::type srte(srteSEXP);
     rcpp_result_gen = Rcpp::wrap(hourlytempm(tmn, tmx, year, month, day, lat, lon, srte));
     return rcpp_result_gen;
