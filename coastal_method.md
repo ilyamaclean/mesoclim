@@ -37,7 +37,7 @@ Upstream, `create_ukcpsst_data()` calls `.sea_to_coast()` to extend SST into coa
    - `lsr2` (directional exposure): each direction is blended with its two neighbours (weights 0.25 / 0.5 / 0.25), then spatially smoothed with a 5 × 5 focal mean.
    - `lsm` (all-direction exposure): the mean of the 32 unsmoothed directions.
    - If no cell has `lsm < 1` (no coast), temperature is returned unchanged.
-5. **Wind direction per timestep.** Taken from the coarse grid at the centre of its extent, falling back to the median if that's NA. One direction is used for the whole area at each timestep, and it selects the matching `lsr2` layer.
+5. **Wind direction per timestep.** Interpolated from the coarse grid's east and north wind components at the centre of the fine grid, using their mean over the coarse grid if that's NA. One direction is used for the whole area at each timestep, and it selects the matching `lsr2` layer.
 6. **Sea weighting.**
    ```
    p2    = 0.10420·√u2 − 0.47852                    wind-speed dependence

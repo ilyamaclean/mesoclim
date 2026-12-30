@@ -586,7 +586,7 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
 #' The coordinate reference system of `dtmf` must be such that x and y are also in metres.
 #' `dtmm` and `dtmc` are reprojected to match the coordinate reference system of `dtmf`.
 #' To enhance computational efficiency, Wind direction is assumed constant over the extent of
-#' `dtmf`.
+#' `dtmf`, using the speed-weighted direction at its centre.
 #' @import terra
 #' @export
 #' @rdname winddownscale
@@ -606,12 +606,8 @@ winddownscale <- function(wspeed, wdir, dtmf, dtmm, dtmc, wca=NA, zi=10, zo = 2)
   }
   # If not supplied, calculate terrain adjustment coefs for 8 directions at wind height zo
   if(class(wca)[1]=='logical') wca2<-calculate_windcoeffs(dtmc,dtmm,dtmf,zi,zo) else wca2<-.is(wca)
-  # Calculate wind direction of centre of study area
-  if(inherits(wdir,"SpatRaster")) wdr<-wdir else wdr<-.rast(wdir,dtmc)
-  ll<-.latlongfromrast(wdr)
-  xy<-data.frame(x=ll$long,y=ll$lat)
-  wdir<-as.numeric(xx<-extract(wdr,xy))[-1]
-  if (is.na(wdir[1])) wdir<-apply(.is(wdr),3,mean,na.rm=TRUE)
+  # Calculate wind direction at centre of dtmf
+  wdir<-.centrewinddir(wdir,dtmc,dtmf,wspeed)
   # Calculate array of shelter coefficients for every hour
   i<-round(wdir/45)%%8
   windmu<-wca2[,,i+1]

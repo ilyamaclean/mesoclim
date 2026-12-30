@@ -85,3 +85,15 @@ test_that("tempdaily_downscale gives the same result with supplied or internally
   expect_equal(terra::values(a$tmax), terra::values(b$tmax))
   expect_equal(terra::values(a$tmin), terra::values(b$tmin))
 })
+
+test_that(".tempcoastal averages wind directions either side of north", {
+  r <- landsea_template(0, 4000, 0, 4000, land = terra::ext(0, 4000, 0, 3000))
+  cex <- calculate_coastalexposure(r, ndir = 8, smooth = 3)
+  dtmc <- terra::rast(terra::ext(0, 4000, 0, 4000), res = 2000, crs = "EPSG:27700", vals = 50)
+  run <- function(directions) {
+    wdir <- terra::setValues(dtmc, directions)
+    terra::values(.tempcoastal(r * 0 + 5, sstf = r * 0 + 12, u2 = r * 0 + 5, wdir = wdir, dtmc = dtmc, cex = cex))
+  }
+  expect_equal(run(c(300, 60, 300, 60)), run(0))
+  expect_false(isTRUE(all.equal(run(0), run(180))))
+})

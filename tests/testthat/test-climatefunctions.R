@@ -75,3 +75,16 @@ test_that("basindelin finds one basin per low point on a large real landscape", 
   has_lower <- tapply(lowest[land] < elev[land], level[land], any)
   expect_equal(max(terra::values(basins), na.rm = TRUE), sum(!has_lower))
 })
+
+test_that("Tpsdownscale reprojects a coarse grid in longitude and latitude", {
+  dtmf <- terra::rast(system.file("extdata/dtms/dtmf.tif", package = "mesoclim"))
+  dtmf <- terra::aggregate(dtmf, 5, na.rm = TRUE)
+  dtmc <- terra::rast(
+    nrows = 8, ncols = 8, extent = terra::ext(-5.7, -4.7, 49.7, 50.4), crs = "EPSG:4326",
+    vals = rep(c(0, 50, 120, 80), 16)
+  )
+  rain <- terra::setValues(dtmc, 1:64 / 10)
+  tps <- function(r, dtmc) suppressWarnings(Tpsdownscale(r, dtmc, dtmf, fast = FALSE))
+  projected <- tps(terra::project(rain, terra::crs(dtmf)), terra::project(dtmc, terra::crs(dtmf)))
+  expect_equal(terra::values(tps(rain, dtmc)), terra::values(projected))
+})

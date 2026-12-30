@@ -220,6 +220,10 @@ checkinputs <- function(input_list, tstep = c("hour","day"),plots=TRUE){
   if(tstep=='hour') {
     jd <- .jday(input_list$tme)
     lt <- input_list$tme$hour + input_list$tme$min/60 + input_list$tme$sec/3600
+    # repeat times over all cells to match arrays
+    nc <- ncell(input_list$dtm)
+    jd <- rep(jd, each = nc)
+    lt <- rep(lt, each = nc)
     csr <- clearskyrad(jd, lt, ll$lat, ll$long, .is(input_list$temp), .is(input_list$relhum), .is(input_list$pres))
   }
   csd<-csr+50
