@@ -1,6 +1,6 @@
 # mesoclim audit
 
-Last updated 1 October 2026. This file lists open actions only. What has been done is recorded in the revision history at the end.
+Last updated 30 December 2026. This file lists open actions only. What has been done is recorded in the revision history at the end.
 
 ---
 
@@ -42,9 +42,94 @@ This audit is kept in the repository root and committed so it can be shared. It'
 
 ## 2. Actions
 
+### P0 — confirmed errors
+
+These come from the 15 December 2026 optimisation review (`analyses/mesoclim_optimisation_review_AddTrees.md`, local only), rechecked against the code on `coastal-terravars` on 23 and 28 December 2026. The review's own ID is given in brackets. Line numbers are for `coastal-terravars` on 28 December 2026 and will drift as fixes go in. References [1]–[7] are listed in section 3.
+
+**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1 are untested proposals. The corrected values in E2 were calculated separately.
+
+**Order of work:** E1 is fixed. Fix E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
+
+#### Errors that affect normal results
+
+| ID | Problem | Functions to modify | Fix | Evidence |
+|---|---|---|---|---|
+| **E1** (SP-04) | **FIXED 30 Dec 2026.** Longwave elevation correction had the wrong sign. See *Resolution* below. | `lwdownscale()`, `spatialdownscale()` (`R/spatialdownscale.R`) | Rewritten to downscale sky emissivity | Tested; regression tests added |
+| **E2** (a) | **Clear-sky air mass and aerosol terms are wrong.** See *Detail* below. | `clearskyrad()` (`R/climatefunctions.R:577, 583`) **and** `clearskyradCpp()` (`src/mesoclimCpp.cpp:195, 201`) | `m = 35/sqrt(1224cos²z+1)`; `Ta = 0.935^m` | Tested |
+| **E3** (T3) | **Hourly rain leaks between days.** Rain is interpolated between middays: daily totals of 10, 0, 0, 5, 0, 0 mm become 8.65, 1.15, 0.68, 3.75, 0.57, 0. | `prec_dailytohourly()` (`R/temporaldownscale.R:607`) | Stop-gap: `.daytohour(prec/24, Spline=FALSE)`. Method choice: action 1. | Tested |
+| **E4** (T8) | **Extra wet days go to the driest days**, not the wettest as intended. Affects downscaled and bias-corrected rain. | `rainadjustv()` (`src/mesoclimCpp.cpp:709`), used through `rainadjustm()` by `precipdownscale()`, `precipcorrect()` and `precipcorrect_apply()` | Sort `rrain` in descending order | Tested |
+| **E5** (SP-05) | **Dry periods give all `NaN` rain; runs under 10 timesteps fail.** 0/0 when a cell's total is zero, and a 10-step moving average on a shorter series. | `rainadjustv()` (`src/mesoclimCpp.cpp:731`); `.mav()` (`R/workerfunctions.R:72`), called at `R/spatialdownscale.R:759` and `R/biascorrect_functions.R:229, 298` | Return zeros if `rtot<=0` or `rsum==0`; limit the window to the series length | Tested |
+| **E6** (T1) | **Hourly temperature jumps at midnight.** The largest step at 00 UTC was 1.9 °C, against 0.3–0.4 °C in the hours after it (the review found up to 7.9 °C). The next-day trend is switched on by comparing clock time with day length, and each day is built separately. | `tempintdayCpp()` (`src/mesoclimCpp.cpp:396`); `hourlytempv()` (`:418`, which also reads past the end of `tmn` at `:432`) | Switch on `st > dl` as a first step, then test for continuity; probably needs a model that runs across days | Tested |
+| **E7** (T2) | **Cells use other cells' coordinates**, and coordinates are cut to whole degrees. Up to 2.2 °C error on a 6 × 6 grid spanning 8° × 10°. | `temp_dailytohourly()` (`R/temporaldownscale.R:66–67`); `hourlytempm()` (`src/mesoclimCpp.cpp:455`) | Remove `t()`; change `lat`/`lon` from `int` to `double`. Leave the `t()` in `swrad_dailytohourly()` (`:353–354`), which matches its row-order `values()` call. | Tested |
+| **E8** (SP-02) | **Daily diffuse radiation is about 28% too low** (96.7 against 134.6 W/m² from the hourly route). The partition multiplies clear-sky radiation by itself instead of by the clear-sky fraction. Only with `terrainshade=TRUE`. | `swdownscale()`, daily branch (`R/spatialdownscale.R:485, 495, 520–528`) | Use the clear-sky fraction (`csf`) at `:485`, and weight hours by clear-sky radiation when averaging to days | Tested |
+| **E9** (SP-07) | **Cold-air drainage is applied in the daytime.** `swrad=0` is hard-coded: 16% of 10:00–15:00 cell-hours qualify, and none do with real radiation. Hourly route only; the daily `tmin` use is intended. | `temphrly_downscale()` (`R/spatialdownscale.R:263`) | Pass `swrad` to `.cad_conditions()` | Tested |
+| **E10** (SP-06) | **Wind direction lookup is always `NA`** (lat/long used on a projected raster), so it falls back to an arithmetic mean of angles. Wrong shelter sector on 2 of 31 days, by up to 163°. | `winddownscale()` (`R/spatialdownscale.R:590–593`) | Extract at the centre in the raster's own CRS; fall back to a vector mean | Tested |
+| **E11** (SP-03) | **Basins are wrongly merged on grids over 250 × 250 cells.** On `lizard50m.tif`, 587 basins become 468 and the largest grows from 4% to 22% of the area. Affects cold-air drainage. | `basindelin()` (`R/climatefunctions.R:122`); then remove `.basindelin_big()`, `.docolumn()` and `.basinmosaic()` (`R/workerfunctions.R:833, 799, 660`) | Always use `.basindelin()`: 0.2 s, against 1.7 s for the tiled version | Tested |
+| **E12** (SP-19) | **Sky view is too low:** 0.702 against 0.750 for a 30° horizon. | `calculate_terrain_shading()` (`R/climatefunctions.R:730`) | Remove `sv<-tan(sv)` | Tested |
+
+#### E1 resolution and E2 detail
+
+**E1: longwave sign (fixed)**
+- `lwdownscale()` now scales clear-sky emissivity by fine-scale temperature and humidity, keeping the coarse cloud effect (similar to TopoSCALE [2]). New arguments: `rh`, `rhf`, `tsf`.
+- Longwave now changes by −2.9 W/m² per 100 m on the sample data, as observed in the Swiss Alps [1]; the old code gave +3.3.
+- Longwave emitted by surrounding terrain is now included. Still to check: emissivity coefficients (action 3) and sky view (E12).
+
+**E2: air mass**
+- `35·cos z/√(1224cos²z+1)` stays near 1 at every sun angle and falls to 0 at the horizon. Without the `cos z` in the numerator it follows the standard values [3], reaching 35 at the horizon (about 38 in [3]).
+- Aerosol transmission is a power of air mass, `0.935^m` [4, 5], not `0.935 × m`.
+
+| Zenith angle | Air mass, code | Air mass, corrected | Kasten & Young [3] | Clear-sky, code (W/m²) | Clear-sky, corrected (W/m²) | Error |
+|---|---|---|---|---|---|---|
+| 0° | 1.00 | 1.00 | 1.00 | 1112 | 1112 | 0% |
+| 60° | 1.00 | 2.00 | 1.99 | 555 | 494 | +12% |
+| 70° | 1.00 | 2.91 | 2.90 | 379 | 306 | +24% |
+| 80° | 0.99 | 5.68 | 5.59 | 191 | 118 | +61% |
+
+- **Functions whose results will change (no edit needed):** `swdownscale()`, `swrad_dailytohourly()`, `.clearskyraddaily()`, `checkinputs()`, and the C++ `clearskyradhCpp()`, `clearskyraddCpp()` and `clearskyradmCpp()`.
+- **Recheck after the fix:** `.cfcelev()`, whose elevation adjustment of the clear-sky fraction is an empirical fit, may have been fitted with the faulty clear-sky values.
+- **Fix at the same time:** `clearskyraddCpp()` (`src/mesoclimCpp.cpp:280`) uses `j / 60`, which is integer division, so each minute takes the value at the start of its hour. Use `j / 60.0`.
+
+#### Errors for specific inputs
+
+| ID | Problem | Functions to modify | Fix | Evidence |
+|---|---|---|---|---|
+| **E13** (T16) | **Data crossing a year boundary:** rasters fail and arrays are cut short (48 of 96 hours). | `pres_dailytohourly()` (`R/temporaldownscale.R:236–238`), `swrad_dailytohourly()` (`:382–384`), `wind_dailytohourly()` (`:558–566`) | Delete the year filters | Tested (pressure); read (others). `lw_dailytohourly()` fixed 30 Dec 2026 |
+| **E14** (T7) | **Array wind input** comes back as a flat vector. | `wind_dailytohourly()` (`R/temporaldownscale.R:540`) | `out<-'array'`, not `'TRUE'` | Tested |
+| **E15** (SP-08) | **Hourly tiled runs lose the last 23 hours** of each month (744 → 721). | `spatialdownscale_tiles()` (`R/tile_functions.R:111, 119`) | End each period at 23:59:59 | Tested |
+| **E16** (T9) | **ERA5:** total (`msdwswrf`) and direct (`msdrswrf`) shortwave are swapped, `tme` isn't cut to the requested dates, and `msl` isn't cropped. | `era5toclimarray()` (`R/era5_functions.R:95, 101, 114–115`) | Swap the two; `tme<-tme[lyrs]`; crop `msl` | Read |
+| **E17** (T10) | **`era5todaily()`** uses an undefined `era5files`, doesn't assign `a2` when `ssrd` is absent, assigns `a1` twice for diffuse, and `exists()` can find objects outside the function. | `era5todaily()` (`R/biascorrect_functions.R:469, 492, 532–533, 545`). Decide Q2 first: it may be deleted. | Correct the names and assignments | Read |
+| **E18** (T13) | **ERA5 pressure is reduced for elevation twice.** `era5toclimarray()` returns surface pressure, but `pksealevel=TRUE` is the default: 90 kPa at 1000 m becomes 80 kPa. | `spatialdownscale()`, `spatialdownscale_tiles()` (default), `presdownscale()`, `era5toclimarray()`, `ukcp18toclimarray()` | Use one pressure convention for all inputs. `temporaldownscale()` also treats `pres` as surface pressure. | Tested |
+| **E19** (SP-15) | **`patchsim=TRUE` fails** when there are fewer simulations than timesteps. | `.simpatch()` (`R/workerfunctions.R:390–411`) | Correct the number of simulations and the interpolation index | Tested |
+| **E20** (SP-16) | **`tmin` > `tmax` check** misses inversions on some days, and fails when only some cells are inverted on every day. | `tempdaily_downscale()` (`R/spatialdownscale.R:132`) | `if (any(global(diurnal,"max",na.rm=TRUE)>0))` | Replicated |
+| **E21** (T17) | **`checkinputs()`:** a typo (`min_teimstep`) fails on irregular timesteps, and the lower pressure limit uses the minimum elevation, so valid high-altitude pressure is rejected (84 kPa at 1500 m). | `checkinputs()` (`R/data_functions.R:190, 240`) | Correct the name; use `mxelev` for `mnp` | Tested |
+| **E22** (SP-17) | **R `difprop()` treats solar altitude as zenith:** 0.25 against 0.84 from the C++ version at noon. The two versions also differ in the `sigma3` exponent. | `difprop()` (`R/climatefunctions.R:448`); `difpropCpp()` (`src/mesoclimCpp.cpp:229`) | `z <- 90 - .solalt(...)`; make the C++ term a power (`^0.834`) | Tested; `sigma3` read |
+| **E23** (T12, SP-24) | **`tmin` equal to `tmax`** gives `NaN` for the day with raster input. `difpropmCpp()` reads outside its data for a single timestep. | `temp_dailytohourly()` (`R/temporaldownscale.R:69–71`); `difpropmCpp()` (`src/mesoclimCpp.cpp:320`) | Apply the vector input's 0.01 °C guard to rasters; test column 0 | Tested; `difpropmCpp()` read |
+| **E24** (SP-22) | **Fallback wind call** passes heights as `wca` and `zi`. Only when `uzf` isn't supplied. | `temphrly_downscale()` (`R/spatialdownscale.R:277`) | Name the arguments: `zi=whgti, zo=thgto` | Read |
+| **E25** (SP-23) | **SST gap filling:** the 5-cell fill overwrites the 2-cell fill. | `.spatinterp()` (`R/workerfunctions.R:200–203`) | Recalculate `s` before the 5-cell fill | Read |
+| **E26** (T20) | **360-day calendar filling** interpolates rain, which can create false wet days. | `.fill_calendar_data()` (`R/ukcp_functions.R:171`) | Treat precipitation separately | Read |
+
+#### Memory and speed
+
+The causes were confirmed by reading the code. Except where noted, the figures are the review's and haven't been re-measured.
+
+| ID | Problem | Functions to modify |
+|---|---|---|
+| **M1** (T4) | Clear-sky radiation is calculated for every cell and minute. Peak memory was about 18–21 copies of the minute-by-minute matrix (re-measured). Calculate it once per latitude and day. | `.clearskyraddaily()` (`R/workerfunctions.R:1363`); callers `swrad_dailytohourly()` and `checkinputs()` |
+| **M2** | The whole period is held in memory: about 78 copies of the hourly grid for hourly input and 46 for daily. Process in blocks of time and write each to disk. | `spatialdownscale()`, `temporaldownscale()`, `spatialdownscale_tiles()` |
+| **M3** | The memory check underestimates need by up to 46 times, and only warns. | `spatialdownscale()`, `temporaldownscale()` (`mem_info()` calls) |
+| **M4** (SP-09) | One pass over the grid per basin; repeated for every tile and month. | `.cad_multiplier()` (`R/workerfunctions.R:924`), `.flowdir()`, `flowacc()` |
+| **M5** (SP-10) | Sun position is calculated per cell and hour, with repeated matrix copies. | `clearskyradmCpp()`, `difpropmCpp()`, `solzenmCpp()` |
+| **M6** (T6, T11) | Slow per-cell loops between daily and hourly. `int` indices overflow above 2³¹ values. | `.daytohour()`, `.hourtoday()`, `.ehr()`, `hourtodayCpp()` |
+| **M7** (SP-11) | Sky view is recalculated even when supplied, as `swdownscale()` has no `skyview` argument. | `swdownscale()` (`R/spatialdownscale.R:517`), `spatialdownscale()` (`:973`) |
+| **M8** (T15) | Searches the whole grid once per cell. | `biascorrect_apply()` (`R/biascorrect_functions.R:147`) |
+| **M9** (T20) | Reads whole NetCDF variables before cropping. | `.nctoarray()` (`R/workerfunctions.R:1178`) |
+
 ### P1 — correctness and methods
 
-1. **Precipitation temporal downscaling.** `temporaldownscale()` → `prec_dailytohourly()` spreads each day's total evenly over 24 hours (constant rate, with days below `noraincut` set to 0). `subdailyrain()` (Bartlett-Lewis / HyetosMinute approach) isn't wired in. Add it as a method, or decide how it should be used. `HyetosMinute` isn't on CRAN or declared, and must be attached with `library()`. Vignette 3's precipitation section is still marked "UNDER DEVELOPMENT".
+1. **Precipitation temporal downscaling.** `temporaldownscale()` → `prec_dailytohourly()` interpolates daily rain between middays, so it leaks into neighbouring days (E3). An earlier version of this audit wrongly said it was spread evenly over 24 hours.
+   - Quick fix: give each hour 1/24 of its own day's total (E3).
+   - Longer term: choose a realistic hourly method. `subdailyrain()` (Bartlett-Lewis / HyetosMinute approach) exists but isn't wired in. `HyetosMinute` isn't on CRAN or declared, and must be attached with `library()`.
+   - Vignette 3's precipitation section is still marked "UNDER DEVELOPMENT".
 2. **Tiling and coastal effect.** Full analysis and plan in `coastal_method.md`.
    - Coastal exposure only looks about 1.4 km upwind, crops `dtmm` to `dtmf`, and depends on the extent passed in. This is the likely cause of tile-boundary lines. Replacing it with the terravars method and precomputing exposure once per domain is in progress on branch `coastal-terravars` (plan phases 1–3).
    - After that, recalibrate the `.tempcoastal()` sea-weighting coefficients against observations (plan phase 4). Also review the mean-preserving correction: it's second order in the sea weight, and its blocks aren't aligned to `dtmc` cells.
@@ -52,10 +137,10 @@ This audit is kept in the repository root and committed so it can be shared. It'
    - Speed-ups for tiled runs (`coastal_method.md`, *Speed*): per-hour solar geometry in `swdownscale()`, parallel tiles, tile-outer loop order, and cropping inputs per tile.
    - Get vignette 2's tiles example working at an acceptable run time; it currently takes 2.5 minutes and has `eval=FALSE`.
    - Fix the floating-point noise in `inst/extdata/dtms/lizard50m.tif`'s extent (xmin `160000.000192`), which triggers the "tile size NOT divisible by resolution" warning.
-3. **Longwave radiation.** Check `lw_dailytohourly()` against the open questions in vignette 3: sky emissivity formulation, and whether to derive downward longwave from net longwave by removing an upward longwave term based on hourly temperature.
+3. **Longwave radiation.** Check the clear-sky emissivity coefficients in `.clearskyem()` (0.443 and exponent 1/8) against Konzelmann et al. (1994) [7]. Then decide the open question in vignette 3: whether to derive hourly downward longwave from net longwave by removing an upward longwave term based on hourly temperature.
 4. **Tmean.** Decide when daily mean temperature can be `(tmax+tmin)/2` and when it must come from hourly temperatures. Vignette 2's humidity and longwave examples now use `(tmax+tmin)/2`, while the internal code uses `.hourtoday()`.
 5. **Issue #7 / PR #8:** `subset_climdata()` returns an unbound `newdata` when the input is neither a SpatRaster nor a list. Review PR #8. The SpatRaster branch also pads the selection by ±1 month, which the list branch doesn't do; check that this is intended.
-6. **Tests.** 7 of the 9 test files are empty stubs. Priorities are regression tests for #7, `era5toclimarray()` (with and without `lsm`/`aoi`), `biascorrect_climdata()`, and a small `spatialdownscale()` / `temporaldownscale()` run on `ukcpinput`.
+6. **Tests.** 5 of the 10 test files are empty stubs. Priorities are a regression test for each P0 fix, then tests for #7, `era5toclimarray()` (with and without `lsm`/`aoi`), `biascorrect_climdata()`, and a small `spatialdownscale()` / `temporaldownscale()` run on `ukcpinput`.
 7. **Wind and precipitation fixes from `dev`.** These are merged, but `analyses/new_windz.R` and `analyses/new_precipdownscale.R` haven't been reviewed for further changes, and there are no tests for either.
 
 ### P1 — data and vignettes
@@ -88,7 +173,7 @@ This audit is kept in the repository root and committed so it can be shared. It'
     - Add `grDevices`, `graphics` and `stats` to `Imports` (they're used via `importFrom`).
     - Decide on `curl`/`elevatr`, which are only needed for `get_dem()` (see Q1).
 16. **Exported dot-functions:** `.resample`, `.sea_to_coast`, `.spatinterp`, `.tempcad`, `.tempcoastal`, `.tmeinterp`. Either remove the dot or remove `@export`. Vignette 4 uses `.spatinterp()`.
-17. **Apparently unused code** (verify before deleting): `.writenc`, `savenc`, `plotrain`, `.tempcad`, `rainadjustv` (Rcpp); possibly `.cropnc`, `.clearskyraddaily`, `era5todaily`, `wet`.
+17. **Apparently unused code** (verify before deleting): `.writenc`, `savenc`, `plotrain`, `.tempcad`; possibly `.cropnc`, `era5todaily`, `wet`. Keep `rainadjustv` (called by `rainadjustm` in C++) and `.clearskyraddaily` (called by `swrad_dailytohourly()` and `checkinputs()`); both were listed here by mistake.
 18. **Unused data:**
     - `era5sst` (dataset).
     - `inst/extdata`: `era5/data_stream-*.nc` (0.8 MB), `dtms/era5lsm.tif` (1.6 MB), `dtms/era5dtmc.tif`, `dtms/shap_dtm1km.tif`, `dtms/altnaharra_1km.tif`, `haduk/altnaharra_wind_2020.tif` and `haduk/shap_rain_*`.
@@ -114,6 +199,20 @@ This audit is kept in the repository root and committed so it can be shared. It'
 
 ---
 
+## 3. References
+
+1. Marty, C., Philipona, R., Fröhlich, C. & Ohmura, A. (2002). Altitude dependence of surface radiation fluxes and cloud forcing in the Alps: results from the Alpine Surface Radiation Budget network. *Theoretical and Applied Climatology* 72, 137–155. <https://doi.org/10.1007/s007040200019>. Source of the −2.9 W/m² per 100 m gradient (annual mean, 370–3580 m).
+2. Fiddes, J. & Gruber, S. (2014). TopoSCALE v.1.0: downscaling gridded climate data in complex terrain. *Geoscientific Model Development* 7, 387–405. <https://doi.org/10.5194/gmd-7-387-2014>.
+3. Kasten, F. & Young, A. T. (1989). Revised optical air mass tables and approximation formula. *Applied Optics* 28, 4735–4738. <https://doi.org/10.1364/AO.28.004735>. The values in E2 were calculated from their formula.
+4. Duchon, C. E. & O'Malley, M. S. (1999). Estimating cloud type from pyranometer observations. *Journal of Applied Meteorology* 38, 132–141. Describes the clear-sky model, with aerosol transmission as a power law in air mass and a base of 0.935.
+5. Meyers, T. P. & Dale, R. F. (1983). Predicting daily insolation with hourly cloud height and coverage. *Journal of Climate and Applied Meteorology* 22, 537–545. Cited by [4] as the origin of the aerosol term.
+6. Crawford, T. M. & Duchon, C. E. (1999). An improved parameterization for estimating effective atmospheric emissivity for use in calculating daytime downwelling longwave radiation. *Journal of Applied Meteorology* 38, 474–480. Uses a related clear-sky model; possibly also useful for action 3.
+7. Konzelmann, T. et al. (1994). *Global and Planetary Change*. Used in `lwdownscale()`; citation and coefficients not yet checked. Sedlar & Hock (2009, <https://doi.org/10.5194/tc-3-75-2009>) fitted 0.4393 and 1/7.
+
+**Still to check:** [1] and [2] were checked from their abstracts, and [3]–[6] from search extracts and citations, not the full papers. Before citing them in the package help, check the exact air mass and aerosol equations in [4] or [5]. The numerical checks in E2 don't depend on this.
+
+---
+
 ## Revision history
 
 | Date | Summary |
@@ -122,5 +221,8 @@ This audit is kept in the repository root and committed so it can be shared. It'
 | 2026-09-10 | Work on `claude/funny-goodall`, then fast-forwarded to `main`: basin delineation rewritten in C++ (O(N log N)); redundant helpers removed; `climdata` (39 MB) replaced by `bcmodel_list`; vignettes moved to `vignettes/`; dot-function exports cleaned; `.Rbuildignore`/`.gitignore` updated; `dev` merged (wind and precipitation fixes, `landfill_climdata`); pkgdown config rewritten and site deployed to `gh-pages`; README fixed; `old_ver` created. |
 | 2026-09-24 | Local checkout moved from `dev` to `main`. `btw` MCP set up (Rust installed). `era5toclimarray()` fixed: missing `lsm`, cropping without `aoi`, CRS84/EPSG:4326 resampling shift (`6af9311`). All four vignettes made to run on package data (`4791e6a`). Site rebuilt and pushed to `gh-pages`. |
 | 2026-09-25 | Audit restructured into setup / open actions / history; to-dos from `to_dos.md` merged in; audit moved to repository root. Tinker et al. (2024) SST reference and typo fixes added to vignettes. `claude/funny-goodall` worktree and branch deleted. |
-| 2026-09-30 | `.resample()` uses BIGTIFF (issue #6, `05b8b00`). `create_overlapping_tiles()` edge cases fixed, with tests (`b9c79e3`). `coastal_method.md` added: coastal method analysis, comparison with microclima/terravars, and implementation plan (`d7ebe55`). |
+| 2026-09-30 | terravars coastal exposure, precomputed once per domain, implemented on branch `coastal-terravars` (plan phases 1–3; see `coastal_method.md`). `.resample()` uses BIGTIFF (issue #6, `05b8b00`). `create_overlapping_tiles()` edge cases fixed, with tests (`b9c79e3`). `coastal_method.md` added: coastal method analysis, comparison with microclima/terravars, and implementation plan (`d7ebe55`). |
 | 2026-10-01 | `ukcpinput`, `ukcpfuture` and `bcmodel_list` extended from 3 × 3 to 4 × 3 cells (x 144000–192000) so they cover all of `lizard50m.tif`; reproducible via new `data-raw/ukcp_sample_data.R`. Dataset docs corrected (daily not hourly, `land-rcm`, actual variable list, `bcmodel_list` fitted for May 2018). |
+| 2026-12-28 | Added the "P0 — confirmed errors" section (E1–E26, M1–M9) from the 15 December optimisation review, rechecked against `coastal-terravars`, with the functions to modify and references for the longwave and air mass errors. Corrected actions 1 (rain is interpolated, not spread evenly), 6 (test file count) and 17 (`rainadjustv` and `.clearskyraddaily` are in use). No package code changed. |
+| 2026-12-30 | E1 fixed: `lwdownscale()` rewritten, `spatialdownscale()`, vignette 2 and help page updated, regression tests added in `test-spatialdownscale.R`. |
+| 2026-12-30 | `lw_dailytohourly()` now uses the same clear-sky emissivity as `lwdownscale()` (shared `.clearskyem()`); `hrpres` argument and year filter (E13) removed; `.dewpoint()` deleted; vignette 3 and help page updated; tests added in `test-temporaldownscale.R`. |

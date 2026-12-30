@@ -152,22 +152,20 @@ plot_timeseries(swradhr,dymxvar=climdaily$swrad,spstat="mean",vartext="SW radiat
 
 ### Downward longwave radiation downscaling
 
-Currently this function recalculates LW down from estimates of LW up from surface temperature and sky emissivity (??!!) before adjusting for daily LW radiation values:
+Hourly downward longwave radiation is estimated from hourly temperature and humidity, then adjusted to the daily input:
 
-(i) Calculate LW up using air temperature as approximation of surface temperature ie LWup =0.97*5.67*10**-8*(tc+273.15)
+(i) Calculate clear-sky emissivity from vapour pressure (Pa) and air temperature (K), as in `lwdownscale()`: skyem = 0.23 + 0.443 * (ea/tk)^(1/8)
 
-(ii) Calculates sky emissivity using dewpoint temperature (calculated from Tair, pressure and relative humidity) where skyem = 0.787 + 0.764 * log((tdp+273.15) / 273.15) - from Clark & Allan ref.
+(ii) Calculate clear-sky LW down as skyem * 5.67*10^-8 * tk^4
 
-(iii) Calculates LW down as  Lwd = skyem * LWup 
+(iii) If `adjust=TRUE`, multiply by the ratio of daily LW input to daily mean clear-sky LW down, which represents the effect of cloud.
 
-(iv) If `adjust=TRUE`, adjusts daily average of hourly values to reflect those of daily LW input values.
-
-If `adjust=FALSE`, the LW down inputs have no inluence but rather outputs will simply reflect temperature and calculated dew point temperature.
+If `adjust=FALSE`, the LW down inputs have no influence and outputs are clear-sky values that reflect only temperature and humidity.
 
 **Another option is to downscale from LWnet by removing temperature dependent LWup using hourly temps????**
 
 ```{r lw-downscale}
-lwdhr<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, hrpres=hrpres, adjust = TRUE) 
+lwdhr<-lw_dailytohourly(lw=climdaily$lwrad, hrtemps=hrtemps, hrrh=hrrh, adjust = TRUE) 
 plot_timeseries(lwdhr,dymxvar=climdaily$lwrad,spstat="mean",vartext="LW radiation")
 ```
 

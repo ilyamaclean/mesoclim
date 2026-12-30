@@ -313,26 +313,32 @@ presdownscale<-function(pk, dtmf, dtmc, sealevel = TRUE) {
 
 
 
-#' @title Downscale longwave radiation
-#' @description Downscales an array of longwave downward radiation data with option to
-#' simulate terrain shading of skyview
-#'
-#' @param lwrad - coarse resolution downward longwave radiation (W/m^2)  as spatraster or array.
-#' @param tc - coarse resolution temperature (deg C) as spatraster or array.
-#' @param tcf - fine resolution spatraster of temperature (deg C) down-scaled to resolution of `dtmf`.
-#' @param tme POSIXlt object of times corresponding to radiation values in
-#' `lwrad`, `tc` and `tcf`.
-#' @param dtmf a fine-resolution SpatRast of elevations.
-#' @param dtmc SpatRast of elevations matching the resolution, extend and coordinate
-#' reference system of `lwrad` and `tc`.
-#' @param terrainshade - boolean TRUE/FALSE
-#'
-#' @return  a multi-layer SpatRast of downward longwave radiation (W/m^2)
-#' matching the resolution of dtmf.
-#' @details radiation is downscaled by computing from temperature the difference in upward
-#' longwave radiation at fine and coarse resolutions. Corrected LW down is then
-#' corrected for terrain shading of skyview if requested.
+#' @title Downscale downward longwave radiation using effective sky emissivity
+#' @description Downscales longwave radiation by adjusting clear-sky emissivity for
+#' fine-resolution temperature and humidity, retaining the coarse-resolution cloud effect.
+#' @param lwrad coarse-resolution downward longwave radiation (W/m^2) as SpatRaster or array.
+#' @param tc coarse-resolution air temperature (deg C) as SpatRaster or array.
+#' @param tcf fine-resolution SpatRaster of air temperature (deg C) matching `dtmf`.
+#' @param rh coarse-resolution relative humidity (percentage) as SpatRaster or array.
+#' @param rhf fine-resolution SpatRaster of relative humidity (percentage), as returned
+#' by [relhumdownscale()].
+#' @param tme POSIXlt object of times corresponding to the layers of `lwrad`.
+#' @param dtmf a fine-resolution SpatRaster of elevations.
+#' @param dtmc SpatRaster of elevations matching the resolution, extent and coordinate
+#' reference system of `lwrad`, `tc` and `rh`.
+#' @param skyview optional fine-resolution SpatRaster of sky view factors (0-1). Calculated
+#' from `dtmf` if NA. Ignored if `terrainshade = FALSE`.
+#' @param terrainshade logical indicating whether to adjust for sky view and add longwave
+#' radiation emitted by surrounding terrain.
+#' @param tsf optional fine-resolution SpatRaster of terrain surface temperature (deg C).
+#' Set to `tcf` if NA.
+#' @return a multi-layer SpatRaster of downward longwave radiation (W/m^2) matching `dtmf`.
+#' @details The ratio of effective to clear-sky emissivity at coarse resolution represents
+#' the effect of cloud. It is interpolated to fine resolution and multiplied by fine-resolution
+#' clear-sky emissivity, with the result capped at 1. Clear-sky emissivity follows
+#' Konzelmann et al. (1994), with vapour pressure in Pa and temperature in K.
 #' @export
+#' @keywords spatial
 #' @examples
 #' climdata<- read_climdata(mesoclim::ukcpinput)
 #' dtmf<-terra::rast(system.file('extdata/dtms/dtmf.tif',package='mesoclim'))
@@ -340,26 +346,31 @@ presdownscale<-function(pk, dtmf, dtmc, sealevel = TRUE) {
 #' tmean_c<-(climdata$tmin+climdata$tmax)/2
 #' wsf<-winddownscale(climdata$windspeed, climdata$winddir, dtmf, dtmm, climdata$dtm, zi=climdata$windheight_m)
 #' dailytemps<-tempdaily_downscale(climdata,NA,terra::unwrap(mesoclim::ukcp18sst),dtmf,dtmm,NA,wsf,cad = FALSE,coastal = FALSE,2,2)
-#' lw<-lwdownscale(climdata$lwrad,tmean_c,dailytemps$tmean, climdata$tme, dtmf=dtmf, dtmc=climdata$dtm)
-#' terra::panel(c(lw[[1]],lw[[5]],lw[[10]],lw[[20]]),main=paste0("LW down ",c(1,5,10,15),"/05/2018"))
-#'
-lwdownscale<-function(lwrad, tc, tcf, tme, dtmf, dtmc, skyview=NA, terrainshade = TRUE) {
-  if(class(lwrad)[1]=="array") lwrad<-.rast(lwrad,dtmc)
-  lwf<-.resample(lwrad,dtmf, msk=TRUE)
-  lwupc<-.lwup(tc)
-  if(class(lwupc)[1]=="array") lwupc<-.rast(lwupc,dtmc)
-  lwupc<-.resample(lwupc,dtmf)
-  lwupf<-.lwup(tcf)
-  lwf<-lwf+(lwupc-lwupf)
-  if (terrainshade) {
-    if(inherits(skyview,'logical')) skyview<-calculate_terrain_shading(dtmf,skyview_only=TRUE)
-    #lwf<-.rast(.is(lwf)*skyview,dtmf)
-    lwf<-lwf*skyview
+#' rhf<-relhumdownscale(climdata$relhum,tmean_c,dailytemps$tmean,climdata$dtm)
+#' lw<-lwdownscale(climdata$lwrad,tmean_c,dailytemps$tmean,climdata$relhum,rhf,climdata$tme,dtmf,climdata$dtm)
+#' terra::panel(c(lw[[1]],lw[[5]],lw[[10]],lw[[20]]),main=paste0("LW down ",c(1,5,10,20),"/05/2018"))
+lwdownscale<-function(lwrad, tc, tcf, rh, rhf, tme, dtmf, dtmc, skyview=NA,
+                      terrainshade=TRUE, tsf=NA) {
+  if(!inherits(lwrad,"SpatRaster")) lwrad<-.rast(lwrad,dtmc)
+  if(!inherits(tc,"SpatRaster")) tc<-.rast(tc,dtmc)
+  if(!inherits(rh,"SpatRaster")) rh<-.rast(rh,dtmc)
+
+  # Coarse-resolution cloud effect
+  skyemc<-lwrad/.lwup(tc,em=1)
+  cloudf<-.resample(skyemc/.clearskyem(tc,rh),dtmf,msk=TRUE)
+
+  # Fine-resolution all-sky emissivity and longwave
+  skyemf<-terra::clamp(.clearskyem(tcf,rhf)*cloudf,upper=1)
+  lwf<-skyemf*.lwup(tcf,em=1)
+
+  if(terrainshade) {
+    if(!inherits(skyview,"SpatRaster")) skyview<-calculate_terrain_shading(dtmf,skyview_only=TRUE)
+    if(!inherits(tsf,"SpatRaster")) tsf<-tcf
+    lwf<-lwf*skyview+.lwup(tsf)*(1-skyview)
   }
-  terra::time(lwf)<-terra::time(lwrad)
+  terra::time(lwf)<-as.POSIXct(tme)
   return(lwf)
 }
-
 
 #' @title Downscale shortwave radiation
 #' @description Downscales an array of shortwave radiation data with option to
@@ -969,7 +980,7 @@ spatialdownscale<-function(climdata, sst, dtmf, dtmm = NA, basins = NA, wca=NA, 
   }  else difrad = NA
 
   message('Downscaling LW radiation...')
-  if(hourly) lwf<-lwdownscale(lwrad, tc, tcf, tme, dtmf, dtmc, skyview, terrainshade) else lwf<-lwdownscale(lwrad, tmean, tmeanf, tme, dtmf, dtmc, skyview, terrainshade)
+  if(hourly) lwf<-lwdownscale(lwrad, tc, tcf, rh, rhf, tme, dtmf, dtmc, skyview, terrainshade) else lwf<-lwdownscale(lwrad, tmean, tmeanf, rh, rhf, tme, dtmf, dtmc, skyview, terrainshade)
 
   message('Downscaling precipitation...')
   precf<-precipdownscale(prec,dtmf,dtmc,precipmethod,fast,noraincut,patchsim,nsim)
