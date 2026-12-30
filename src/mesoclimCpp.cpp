@@ -452,7 +452,7 @@ std::vector<double> hourlytempv(std::vector<double> tmn, std::vector<double> tmx
 // @export
 // [[Rcpp::export]]
 NumericMatrix hourlytempm(NumericMatrix tmn, NumericMatrix tmx, std::vector<int> year, std::vector<int> month, std::vector<int> day,
-    std::vector<int> lat, std::vector<int> lon, double srte = 0.09)
+    std::vector<double> lat, std::vector<double> lon, double srte = 0.09)
 {
     int nrow = lat.size();
     int ncol = year.size() * 24;

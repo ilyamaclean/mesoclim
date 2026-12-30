@@ -63,8 +63,8 @@ temp_dailytohourly <- function(tmn, tmx, tme = NA, lat = NA, long = NA, srte = 0
     th<-hourlytempv(tmn,tmx,year,mon,day,lat,long,srte)
   } else if (inherits(tmn, "SpatRaster")) {
     ll<-.latslonsfromr(tmn)
-    lats<-as.vector(t(ll$lats))
-    lons<-as.vector(t(ll$lons))
+    lats<-as.vector(ll$lats)
+    lons<-as.vector(ll$lons)
     d<-dim(tmn)
     tmn<-matrix(.is(tmn),ncol=d[3])
     tmx<-matrix(.is(tmx),ncol=d[3])

@@ -57,3 +57,18 @@ test_that("lw_dailytohourly gives the same values for vectors and arrays", {
     do.call(lw_dailytohourly, inputs)[1, 1, ]
   )
 })
+
+test_that("temp_dailytohourly uses each cell's own coordinates", {
+  r <- terra::rast(terra::ext(0, 600000, 0, 1200000), res = c(200000, 240000), crs = "EPSG:27700")
+  tme <- as.POSIXlt(seq(as.POSIXct("2018-06-19", tz = "UTC"), by = "day", length.out = 3))
+  tmn <- c(r, r, r)
+  terra::values(tmn) <- 8 + seq_len(terra::ncell(r) * 3) / 10
+  tmx <- tmn + 10
+  hourly <- temp_dailytohourly(tmn, tmx, tme = tme)
+
+  ll <- terra::project(terra::crds(r, na.rm = FALSE), "EPSG:27700", "EPSG:4326")
+  expected <- t(sapply(seq_len(terra::ncell(r)), function(i) {
+    temp_dailytohourly(as.numeric(tmn[i]), as.numeric(tmx[i]), tme, lat = ll[i, 2], long = ll[i, 1])
+  }))
+  expect_equal(terra::values(hourly), expected, ignore_attr = TRUE, tolerance = 1e-6)
+})
