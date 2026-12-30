@@ -118,11 +118,7 @@ windelev <- function(dtmf, dtmm, dtmc, wdir, zi = 10, zo=2) {
 #' bsn<-basindelin(terra::rast(system.file('extdata/dtms/dtmf.tif',package='mesoclim')))
 basindelin<-function(dtm, boundary = 0, method = "any") {
   method <- match.arg(method, c("any","steepest"))
-  dm<-dim(dtm)
-  if (sqrt(dm[1]*dm[2]) > 250) {
-    bsn<-.basindelin_big(dtm, boundary, method=method)
-  } else bsn<-.basindelin(dtm, boundary, method=method)
-  return(bsn)
+  .basindelin(dtm, boundary, method=method)
 }
 #' @title Calculates accumulated flow
 #' @description

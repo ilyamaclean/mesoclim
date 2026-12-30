@@ -572,18 +572,6 @@ IntegerMatrix basinCpp(NumericMatrix& dm2, IntegerMatrix& bsn, std::string metho
     }
     return bsn;
 }
-// Function used to renumber basins sequentially (used by .basindelin_big)
-// [[Rcpp::export]]
-IntegerVector renumberbasin(IntegerVector& m, IntegerVector u) {
-    for (int i = 0; i < u.size(); ++i) {
-        for (int j = 0; j < m.size(); ++j) {
-            if (m[j] == u[i]) {
-                m[j] = i + 1;
-            }
-        }
-    }
-    return m;
-}
 // ============================================================================================= #
 // ~~~~~~~~~~~~~~~~~~~~~~~~~ Functions used for merging basins ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ #
 // ============================================================================================= #

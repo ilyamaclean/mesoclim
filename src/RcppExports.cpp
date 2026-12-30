@@ -163,18 +163,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// renumberbasin
-IntegerVector renumberbasin(IntegerVector& m, IntegerVector u);
-RcppExport SEXP _mesoclim_renumberbasin(SEXP mSEXP, SEXP uSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< IntegerVector& >::type m(mSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type u(uSEXP);
-    rcpp_result_gen = Rcpp::wrap(renumberbasin(m, u));
-    return rcpp_result_gen;
-END_RCPP
-}
 // basinmerge_cpp
 IntegerMatrix basinmerge_cpp(NumericMatrix& dm2, IntegerMatrix& bm2, double boundary);
 RcppExport SEXP _mesoclim_basinmerge_cpp(SEXP dm2SEXP, SEXP bm2SEXP, SEXP boundarySEXP) {
@@ -240,7 +228,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_mesoclim_hourlytempv", (DL_FUNC) &_mesoclim_hourlytempv, 8},
     {"_mesoclim_hourlytempm", (DL_FUNC) &_mesoclim_hourlytempm, 8},
     {"_mesoclim_basinCpp", (DL_FUNC) &_mesoclim_basinCpp, 3},
-    {"_mesoclim_renumberbasin", (DL_FUNC) &_mesoclim_renumberbasin, 2},
     {"_mesoclim_basinmerge_cpp", (DL_FUNC) &_mesoclim_basinmerge_cpp, 3},
     {"_mesoclim_rainadjustv", (DL_FUNC) &_mesoclim_rainadjustv, 4},
     {"_mesoclim_rainadjustm", (DL_FUNC) &_mesoclim_rainadjustm, 4},

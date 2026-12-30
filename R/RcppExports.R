@@ -41,10 +41,6 @@ basinCpp <- function(dm2, bsn, method = "any") {
     .Call(`_mesoclim_basinCpp`, dm2, bsn, method)
 }
 
-renumberbasin <- function(m, u) {
-    .Call(`_mesoclim_renumberbasin`, m, u)
-}
-
 basinmerge_cpp <- function(dm2, bm2, boundary) {
     .Call(`_mesoclim_basinmerge_cpp`, dm2, bm2, boundary)
 }
