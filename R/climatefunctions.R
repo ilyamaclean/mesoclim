@@ -188,11 +188,13 @@ flowacc<-function (dtm, basins = NA) {
 #' relative to distant land and sea (see details). Default 2.
 #' @param jitter logical. If TRUE, the azimuth of each sample is perturbed by up to
 #' +/-10 degrees, which removes stripes caused by samples aligning with grid rows or columns.
+#' @param maxdist optional maximum search distance (m). If NULL (default), the diagonal
+#' of the largest supplied raster, so the result depends on the extents supplied.
 #'
 #' @details Ported from `coastalexposure()` in the terravars package, but returning land
 #' rather than sea fraction. Land and sea are sampled at distances of k^n x resolution
-#' (k in steps of 1/8) along the upwind line, out to the diagonal of the largest supplied
-#' raster, and the result is the mean of the samples. There is no explicit distance
+#' (k in steps of 1/8) along the upwind line, out to `maxdist` or else the diagonal of the
+#' largest supplied raster, and the result is the mean of the samples. There is no explicit distance
 #' weight: nearby cells carry more weight because samples are more closely spaced near
 #' the focal cell. Each sample is read from the finest of `landsea` and `coarse` that
 #' covers it, so a wide coarse raster extends the search far beyond `landsea`. Samples
@@ -213,7 +215,7 @@ flowacc<-function (dtm, basins = NA) {
 #' ce1 <- coastalexposure(dtmf, 45, coarse = dtmm)
 #' ce2 <- coastalexposure(dtmf, 270, coarse = dtmm)
 #' terra::plot(c(ce1, ce2), main = c("Land fraction, northeast wind", "Land fraction, westerly wind"))
-coastalexposure <- function(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE) {
+coastalexposure <- function(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE, maxdist = NULL) {
   if (inherits(landsea, "PackedSpatRaster")) landsea <- terra::unwrap(landsea)
   stopifnot(inherits(landsea, "SpatRaster"))
   if (terra::is.lonlat(terra::crs(landsea))) stop("landsea must have a projected coordinate reference system!!")
@@ -255,7 +257,7 @@ coastalexposure <- function(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE) 
     ex <- terra::ext(r)
     sqrt((ex$xmax - ex$xmin)^2 + (ex$ymax - ex$ymin)^2)
   }
-  maxdist <- max(vapply(levels, maxdist_of, numeric(1)))
+  if (is.null(maxdist)) maxdist <- max(vapply(levels, maxdist_of, numeric(1)))
   if (n < 2) {
     landsea_cap <- 2 * maxdist_of(landsea)
     if (maxdist > landsea_cap) {
@@ -303,8 +305,8 @@ coastalexposure <- function(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE) 
 #' @param coarse optionally, further SpatRasts (NA = sea) covering wider areas, e.g. a
 #' national land/sea mask (see [coastalexposure()]).
 #' @param ndir number of wind directions, evenly spaced from 0 degrees. Default 32.
-#' @param smooth size in cells of the moving window used to smooth the directional layers. Default 5.
-#' @param n,jitter passed to [coastalexposure()].
+#' @param smooth size in cells of the moving window used to smooth the directional layers. Default 5; 1 for no smoothing.
+#' @param n,jitter,maxdist passed to [coastalexposure()].
 #' @param filename optional file to which output is written (as 32-bit floats),
 #' recommended for large areas.
 #'
@@ -322,16 +324,17 @@ coastalexposure <- function(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE) 
 #' dtmm<-terra::rast(system.file('extdata/dtms/dtmm.tif',package='mesoclim'))
 #' cex<-calculate_coastalexposure(dtmf, dtmm)
 #' terra::plot(cex[[c("dir_90","dir_270","all")]])
-calculate_coastalexposure<-function(dtmf, dtmm=NA, coarse=NULL, ndir=32, smooth=5, n=2, jitter=TRUE, filename=""){
+calculate_coastalexposure<-function(dtmf, dtmm=NA, coarse=NULL, ndir=32, smooth=5, n=2, jitter=TRUE, maxdist=NULL, filename=""){
   if(inherits(dtmf,"PackedSpatRaster")) dtmf<-unwrap(dtmf)
   if(inherits(dtmm,"PackedSpatRaster")) dtmm<-unwrap(dtmm)
   if(inherits(coarse,c("SpatRaster","PackedSpatRaster"))) coarse<-list(coarse)
   if(inherits(dtmm,"SpatRaster")) coarse<-c(list(dtmm),coarse)
   dirs<-(0:(ndir-1))*360/ndir
-  lsr<-.is(rast(lapply(dirs,function(d) coastalexposure(dtmf,d,coarse=coarse,n=n,jitter=jitter))))
+  lsr<-.is(rast(lapply(dirs,function(d) coastalexposure(dtmf,d,coarse=coarse,n=n,jitter=jitter,maxdist=maxdist))))
   lsr2<-lsr
   for (i in 0:(ndir-1)) lsr2[,,i+1]<-0.25*lsr[,,(i-1)%%ndir+1]+0.5*lsr[,,i+1]+0.25*lsr[,,(i+1)%%ndir+1]
-  lsr2<-focal(.rast(lsr2,dtmf),w=smooth,fun="mean",na.policy="omit",na.rm=TRUE)
+  lsr2<-.rast(lsr2,dtmf)
+  if(smooth>1) lsr2<-focal(lsr2,w=smooth,fun="mean",na.policy="omit",na.rm=TRUE)
   cex<-c(lsr2,.rast(apply(lsr,c(1,2),mean),dtmf))
   names(cex)<-c(paste0("dir_",dirs),"all")
   if(filename!="") cex<-writeRaster(cex,filename,datatype="FLT4S",overwrite=TRUE)

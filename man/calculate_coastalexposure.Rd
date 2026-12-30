@@ -12,6 +12,7 @@ calculate_coastalexposure(
   smooth = 5,
   n = 2,
   jitter = TRUE,
+  maxdist = NULL,
   filename = ""
 )
 }
@@ -27,9 +28,9 @@ national land/sea mask (see \code{\link[=coastalexposure]{coastalexposure()}}).}
 
 \item{ndir}{number of wind directions, evenly spaced from 0 degrees. Default 32.}
 
-\item{smooth}{size in cells of the moving window used to smooth the directional layers. Default 5.}
+\item{smooth}{size in cells of the moving window used to smooth the directional layers. Default 5; 1 for no smoothing.}
 
-\item{n, jitter}{passed to \code{\link[=coastalexposure]{coastalexposure()}}.}
+\item{n, jitter, maxdist}{passed to \code{\link[=coastalexposure]{coastalexposure()}}.}
 
 \item{filename}{optional file to which output is written (as 32-bit floats),
 recommended for large areas.}

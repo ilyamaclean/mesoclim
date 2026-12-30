@@ -181,6 +181,58 @@ Further issues found in `.tempcoastal()`:
 3. **Sea weight never reaches 0 inland,** even with the old exposure. `lsr == 1` is replaced by the largest value below 1 before taking logits, which caps the weight: about 0.02 at 1 m/s and 0.12 at 10 m/s for the old method.
 4. **Fails with a single timestep.** Selecting one wind-direction layer drops the array to 2-D, and `.rta(…, dim(lsr)[3])` fails ("invalid 'times' argument").
 
+## Mean-preserving correction: formulations compared
+
+`.tempcoastal(correct = TRUE)` adjusts the coastal effect within ~12 km blocks so the coarse climate-model mean is kept. Write the coastal effect as `E = swgt·(SST − tc)`, so `tcp = tc + E`, and `m(x)` for the block mean (`tcc = m(tcp) = m(tc) + m(E)`).
+
+| Formulation | Expands to | Problem |
+|---|---|---|
+| **Original** (v9, Apr 2024): `tc + (tcp − tcc)` | `tc + (tc − m(tc)) + (E − m(E))` | `tc`'s own within-block variation (elevation, cold-air drainage) is **added twice**, everywhere including inland. This is the "increases temperature range significantly" noted in v20. |
+| **Current** (v22, Jun 2025): `tc + (tcp − tcc)·swgt` | `tc + swgt·[(tc − m(tc)) + (E − m(E))]` | Damps the doubling (`swgt` ≈ 0.02 inland), but makes the coastal effect second order in `swgt` (most of it is lost). Still amplifies terrain variation by up to ~1.5× near the coast, and only approximately preserves the mean. |
+| **Mean-preserving:** `tc + E − m(E)` | (as written) | Removes only the block mean of the coastal effect: mean preserved exactly, terrain variation untouched, coastal contrast kept. The inland part of a coastal block is warmed to balance the coastal cooling, which is only right if the coarse value already includes the average coastal influence. |
+
+Numerical check on one 12 km block of 50 m cells (land temperature varying ±2 °C with terrain, SST 12 °C, sea weight falling from 0.47 at the west coast to 0.02 inland):
+
+| Formulation | Block mean preserved? | Terrain variation amplified by | Coastal effect: coast / inland (°C) |
+|---|---|---|---|
+| No correction | No (−0.40 °C) | 1.0× | −1.51 / −0.05 |
+| Original | Yes | **2.0×** | −0.61 / −0.63 |
+| Current | Roughly (+0.002) | 1.03× inland, up to ~1.5× at coast | **−0.27** / −0.02 |
+| Mean-preserving | Yes, exactly | 1.0× | −1.11 / +0.34 |
+
+The current form is better than the original only because it largely removes the inland doubling; it does so by damping, not by correcting. All corrected forms also share two problems: blocks are built from the fine grid's corner rather than aligned to `dtmc` cells, and tiles see partial blocks at their edges (seams). Block means should be computed on `dtmc` cells over the whole domain.
+
+**Recommendation:** drop both the original and current forms. See the next section for the alternatives tested.
+
+## Correcting for coastal influence already in the coarse data: prototypes
+
+Prototypes in `R_new/tempcoastal_delta.R` (not in the package), tested on the Lizard (`lizard50m`, `ukcpinput` grid):
+
+- **Cell-mean** `tc + E − m(E)`, with `m` the land mean within each `dtmc` cell: preserves cell means exactly but creates **steps at `dtmc` cell boundaries** (mean 0.30 °C, max 0.47 °C with constant inputs, against 0.006 °C within cells). Rejected.
+- **Smooth mean-preserving** `tc + E − S`: `S` is a smooth surface (iterated bilinear interpolation of cell means, pycnophylactic-style) whose land means per `dtmc` cell equal those of `E`. No steps, cell means preserved to 0.016 °C after 10 iterations (0.001 °C after 20), 0.8 s per layer.
+- **Delta** `tc + (swgt_f − swgt_c)·(SST − tc)`: `swgt_c` is the same sea-weight model applied to exposure computed on the climate model's own 12 km land/sea grid (national UKCP18 orography, every coarse cell including sea), interpolated smoothly to the fine grid. Removes only the coastal influence the coarse model resolves.
+
+| Constant inputs (land 20 °C, SST 13 °C, W wind 5 m/s) | Mean effect | 5–95% | West coast − interior | Boundary steps |
+|---|---|---|---|---|
+| No correction | −1.81 °C | −2.48 to −1.33 | −0.83 °C | none |
+| Smooth mean-preserving | 0.00 °C | −0.19 to +0.29 | −0.17 °C | none |
+| Delta | **+1.53 °C** | +1.16 to +1.79 | −0.67 °C | none |
+
+| Real inputs (tmax, 1–3 May 2018) | Effect mean (5–95%) | Max change in `dtmc` cell mean |
+|---|---|---|
+| No correction | +0.19 (−0.04 to +0.49) °C | 0.49 °C |
+| Smooth mean-preserving | 0.00 (−0.10 to +0.09) °C | 0.016 °C |
+| Delta | −0.15 (−0.33 to +0.06) °C | 0.29 °C |
+
+**Findings**
+
+1. **Any mean-preserving correction removes most of the coastal signal.** With long-range exposure the coastal effect varies mostly over ≥ 12 km, which is what a 12 km cell mean removes. Contrast falls from 0.83 °C to 0.17 °C.
+2. **Delta reverses the sign over the Lizard.** At 12 km the climate model's land/sea grid sees the peninsula as mostly sea (coarse land fraction ≈ 0.2 in every cell; fine-cell means 0.35–0.68), so the coarse sea weight exceeds the fine one and land is pushed *away* from SST. This is coherent if the 12 km temperatures are over-maritime, which the May 2018 bias comparison supports (model tmax 1.7 °C too cool, tmin 1.7 °C too warm against HadUK). It keeps most of the spatial contrast and has no boundary steps.
+3. **Interaction with bias correction.** If the coarse data are bias-corrected first (as in vignette 2), that maritime bias is already partly removed, and a delta correction would double-count it. The order (bias correction, then coastal) and which correction to use must be decided together.
+4. **Scale assumption.** Delta applies the sea-weight model, fitted at fine resolution, to 12 km exposure. That's only valid if the model is roughly scale-independent, which hasn't been tested.
+
+**Recommendation for Phase 4:** test no correction, smooth mean-preserving and delta against observations, both with and without prior bias correction, then fit the sea-weight coefficients for the chosen combination. Keep `correct = FALSE` until then.
+
 ## Implementation plan: terravars exposure with precomputation
 
 Goal: replace mesoclim's coastal exposure calculation with the terravars method, compute the static exposure **once per domain**, and pass it to every function that applies the coastal effect.

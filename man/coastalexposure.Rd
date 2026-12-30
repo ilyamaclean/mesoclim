@@ -4,7 +4,14 @@
 \alias{coastalexposure}
 \title{Calculates land fraction in the upwind direction}
 \usage{
-coastalexposure(landsea, wdir, coarse = NULL, n = 2, jitter = TRUE)
+coastalexposure(
+  landsea,
+  wdir,
+  coarse = NULL,
+  n = 2,
+  jitter = TRUE,
+  maxdist = NULL
+)
 }
 \arguments{
 \item{landsea}{a SpatRast with a projected coordinate reference system, with NA
@@ -23,6 +30,9 @@ relative to distant land and sea (see details). Default 2.}
 
 \item{jitter}{logical. If TRUE, the azimuth of each sample is perturbed by up to
 +/-10 degrees, which removes stripes caused by samples aligning with grid rows or columns.}
+
+\item{maxdist}{optional maximum search distance (m). If NULL (default), the diagonal
+of the largest supplied raster, so the result depends on the extents supplied.}
 }
 \value{
 a SpatRast of the proportion of land upwind, from 0 (all sea) to 1 (all
@@ -36,8 +46,8 @@ carrying more weight than distant land and sea.
 \details{
 Ported from \code{coastalexposure()} in the terravars package, but returning land
 rather than sea fraction. Land and sea are sampled at distances of k^n x resolution
-(k in steps of 1/8) along the upwind line, out to the diagonal of the largest supplied
-raster, and the result is the mean of the samples. There is no explicit distance
+(k in steps of 1/8) along the upwind line, out to \code{maxdist} or else the diagonal of the
+largest supplied raster, and the result is the mean of the samples. There is no explicit distance
 weight: nearby cells carry more weight because samples are more closely spaced near
 the focal cell. Each sample is read from the finest of \code{landsea} and \code{coarse} that
 covers it, so a wide coarse raster extends the search far beyond \code{landsea}. Samples
