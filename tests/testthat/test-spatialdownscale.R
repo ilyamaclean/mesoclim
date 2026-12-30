@@ -119,3 +119,49 @@ test_that("swdownscale uses a supplied sky view", {
   half <- do.call(swdownscale, c(inputs, terrainshade = TRUE, skyview = inputs$dtmf * 0 + 0.5))
   expect_equal(terra::values(half$drf), terra::values(full$drf) / 2, ignore_attr = TRUE)
 })
+
+# Clear, calm weather over a valley, with sunshine from 06:00 to 17:00 if hourly
+drainage_inputs <- function(tme, wind, swrad, temps) {
+  dtmc <- terra::rast(matrix(100, 4, 4), extent = terra::ext(0, 4000, 0, 4000), crs = "EPSG:27700")
+  valley <- outer(20:1, abs(1:20 - 10.5), function(i, j) 2 * i + 15 * j)
+  dtmf <- terra::rast(valley, extent = terra::ext(1000, 3000, 1000, 3000), crs = "EPSG:27700")
+  layers <- function(v) {
+    out <- terra::rast(array(rep(rep_len(v, length(tme)), each = 16), dim = c(4, 4, length(tme))),
+      extent = terra::ext(dtmc), crs = terra::crs(dtmc)
+    )
+    terra::time(out) <- as.POSIXct(tme)
+    out
+  }
+  climdata <- c(
+    list(dtm = dtmc, tme = tme, windheight_m = 2, tempheight_m = 1.5),
+    lapply(temps, layers),
+    lapply(list(relhum = 80, pres = 101, lwrad = 310, swrad = swrad, windspeed = wind, winddir = 180), layers)
+  )
+  list(climdata = climdata, dtmf = dtmf, basins = dtmf * 0 + 1)
+}
+
+hourly_drainage <- function(wind) {
+  tme <- as.POSIXlt(as.POSIXct("2018-05-01", tz = "UTC") + 3600 * 0:23)
+  x <- drainage_inputs(tme, wind, ifelse(0:23 %in% 6:17, 300, 0), list(temp = 15))
+  run <- function(cad) temphrly_downscale(x$climdata, NA, x$dtmf, NA, x$basins, cad = cad, coastal = FALSE)
+  terra::global(run(TRUE) - run(FALSE), "min", na.rm = TRUE)[[1]]
+}
+
+test_that("hourly cold-air drainage only occurs without strong sunshine", {
+  cooling <- hourly_drainage(0.5)
+  daytime <- 0:23 %in% 6:17
+  expect_equal(cooling[daytime], rep(0, 12))
+  expect_true(all(cooling[!daytime] < -0.05))
+  expect_equal(hourly_drainage(3), rep(0, 24))
+})
+
+test_that("cold-air drainage tests wind at the output temperature height", {
+  # Drainage occurs below about 1.14 m/s at 2 m in these conditions
+  expect_lt(hourly_drainage(1.05)[1], -0.05)
+  tme <- as.POSIXlt(c("2018-05-01", "2018-05-02"), tz = "UTC")
+  x <- drainage_inputs(tme, 1.05, 200, list(tmin = 15, tmax = 20))
+  run <- function(cad) {
+    tempdaily_downscale(x$climdata, NA, NA, x$dtmf, NA, x$basins, NA, cad = cad, coastal = FALSE)$tmin
+  }
+  expect_lt(terra::global(run(TRUE) - run(FALSE), "min", na.rm = TRUE)[1, 1], -0.05)
+})

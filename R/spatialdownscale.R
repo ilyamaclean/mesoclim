@@ -108,7 +108,7 @@ tempdaily_downscale<-function(climdata,tmean=NA,sst=NA,dtmf,dtmm,basins,uzf,cad=
   } else lrf<-.resample(lrc,dtmf)
   tminf<-.tempelev(tmin,lrf,lrc,dtmf+thgto,ifel(is.na(dtmc),0,dtmc+thgti))
   if (cad) {
-    st<-.cad_conditions(tmin,u2,swrad=0,lwrad,dtmc,dtmf,refhgt=thgti) #swrad=0 as we assume tmin in night
+    st<-.cad_conditions(tmin,u2,swrad=0,lwrad,dtmc,dtmf,refhgt=thgto) #swrad=0 as we assume tmin in night
     tcad<-.apply_cad(lrf,mu,st)
     tminf<-tminf+tcad
   }
@@ -252,10 +252,10 @@ temphrly_downscale<-function(climhrly, sst, dtmf, dtmm = NA, basins = NA, uzf = 
   # Calculate elevation effects (assume NA in dtmc =sea = height 0) - add input / output heights to elevations
   tcf<-.tempelev(tc,lrf,lrc,dtmf+thgto,ifel(is.na(dtmc),0,dtmc+thgti))
 
-  # Cold air drainage - assume if applied to tmin occurs at nighttime when swrad=0 - is it valid to apply to tmax?
+  # Cold air drainage
   if (cad) {
     mu<-.cad_multiplier(dtmf, basins, refhgt=thgti)
-    st<-.cad_conditions(tc,u2,swrad=0,lwrad,dtmc,dtmf,refhgt=thgti) #swrad=0 as we assume tmin in night
+    st<-.cad_conditions(tc,u2,swrad,lwrad,dtmc,dtmf,refhgt=thgto)
     tcad<-.apply_cad(lrf,mu,st)
     tcf<-tcf+tcad
   }

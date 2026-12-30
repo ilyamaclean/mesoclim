@@ -46,9 +46,9 @@ This audit is kept in the repository root and committed so it can be shared. It'
 
 These come from the 15 December 2026 optimisation review (`analyses/mesoclim_optimisation_review_AddTrees.md`, local only), rechecked against the code on `coastal-terravars` on 23 and 28 December 2026. The review's own ID is given in brackets. Line numbers are for `coastal-terravars` on 28 December 2026 and will drift as fixes go in. References [1]–[7] are listed in section 3.
 
-**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6, E7, E8 and E12 are untested proposals.
+**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6, E7, E8, E9 and E12 are untested proposals.
 
-**Order of work:** E1, E2, E7, E8 and E12 are fixed. Fix the rest of E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
+**Order of work:** E1, E2, E7, E8, E9 and E12 are fixed. Fix the rest of E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
 
 #### Errors that affect normal results
 
@@ -62,12 +62,12 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | **E6** (T1) | **Hourly temperature jumps at midnight**, by up to 5.0 °C in Cornwall and 6.2 °C in Devon (ERA5 test, January–August 2024). See *Detail* below. | `hourlytempv()` (`src/mesoclimCpp.cpp:418`), `tempintdayCpp()` (`:356`) | Replace with one continuous curve across days. See the six steps below. | Tested; fix tested as an R prototype |
 | **E7** (T2) | **FIXED 30 Dec 2026.** Cells used other cells' coordinates, cut to whole degrees: up to 3.2 °C error on a UK-wide test grid, 0.7 °C on the SW sample. | `temp_dailytohourly()` (`R/temporaldownscale.R`); `hourlytempm()` (`src/mesoclimCpp.cpp`) | Removed `t()`; `lat`/`lon` now `double`. The `t()` in `swrad_dailytohourly()` is correct: it matches its row-order `values()` call. | Tested; regression test added |
 | **E8** (SP-02) | **FIXED 30 Dec 2026.** Daily diffuse radiation was wrong with `terrainshade=TRUE`: 94 against 134 W/m² from the hourly route in May. See *Resolution* below. | `swdownscale()`, daily branch | Uses the clear-sky fraction and weights hours by radiation | Tested; regression test added |
-| **E9** (SP-07) | **Cold-air drainage is applied in the daytime.** `swrad=0` is hard-coded: 16% of 10:00–15:00 cell-hours qualify, and none do with real radiation. Hourly route only; the daily `tmin` use is intended. | `temphrly_downscale()` (`R/spatialdownscale.R:263`) | Pass `swrad` to `.cad_conditions()` | Tested |
+| **E9** (SP-07) | **FIXED 30 Dec 2026.** Hourly cold-air drainage was applied in the daytime, because `swrad=0` was hard-coded: 16% of 10:00–15:00 cell-hours qualified. See *Resolution* below. | `temphrly_downscale()`, `tempdaily_downscale()` (`R/spatialdownscale.R`) | Real `swrad` is used for hourly data; wind and test heights now match | Tested; regression tests added |
 | **E10** (SP-06) | **Wind direction lookup is always `NA`** (lat/long used on a projected raster), so it falls back to an arithmetic mean of angles. Wrong shelter sector on 2 of 31 days, by up to 163°. | `winddownscale()` (`R/spatialdownscale.R:590–593`) | Extract at the centre in the raster's own CRS; fall back to a vector mean | Tested |
 | **E11** (SP-03) | **Basins are wrongly merged on grids over 250 × 250 cells.** On `lizard50m.tif`, 587 basins become 468 and the largest grows from 4% to 22% of the area. Affects cold-air drainage. | `basindelin()` (`R/climatefunctions.R:122`); then remove `.basindelin_big()`, `.docolumn()` and `.basinmosaic()` (`R/workerfunctions.R:833, 799, 660`) | Always use `.basindelin()`: 0.2 s, against 1.7 s for the tiled version | Tested |
 | **E12** (SP-19) | **FIXED 30 Dec 2026.** Sky view was wrong: 0.702 against 0.750 for an even 30° horizon, 0.838 against 0.750 for a valley. See *Resolution* below. | `calculate_terrain_shading()` (`R/climatefunctions.R`) | Averages cos² of the horizon angle over directions | Tested; regression test added |
 
-#### E1, E2, E8 and E12 resolution; E6 detail
+#### E1, E2, E8, E9 and E12 resolution; E6 detail
 
 **E1: longwave sign (fixed)**
 - `lwdownscale()` now scales clear-sky emissivity by fine-scale temperature and humidity, keeping the coarse cloud effect (similar to TopoSCALE [2]). New arguments: `rh`, `rhf`, `tsf`.
@@ -133,6 +133,13 @@ Before the first dawn, use day 1's `Tss` 24 hours earlier; after the last sunset
 **E8: daily diffuse radiation (fixed)**
 - `swdownscale()` now partitions hourly radiation using the clear-sky fraction, and spreads each daily mean over hours in proportion to clear-sky radiation.
 - May sample: mean diffuse 94 → 134 W/m² (hourly route 134), RMSE 40.8 → 0.3 W/m². ERA5 January: RMSE 13.9 → about 4 W/m².
+
+**E9: cold-air drainage (fixed)**
+- Drainage needs negative net radiation and light wind: below about 1.1 m/s at 2 m for −60 W/m² at 10 °C. Hourly data now use real shortwave radiation; daily `tmin` keeps `swrad=0`, assuming it occurs at night.
+- `.cad_conditions()` now uses the output temperature height (`thgto`), matching the wind it is given. For 1.5 m UKCP temperatures, this raises the wind limit by about 17%.
+- **Limitations:**
+  - Drainage is either fully on or off, so hourly temperatures can jump when conditions cross the threshold, and cold air doesn't build up overnight.
+  - Conditions come from coarse-grid weather interpolated to the fine grid, so local wind shelter is ignored.
 
 **E12: sky view (fixed)**
 - Sky view is the mean of `1/(1+h²)` over directions, where `h` is the tangent of the horizon angle.
@@ -285,3 +292,4 @@ The causes were confirmed by reading the code. Except where noted, the figures a
 | 2026-12-30 | E7 fixed: `temp_dailytohourly()` uses each cell's own exact coordinates; regression test added in `test-temporaldownscale.R`. |
 | 2026-12-30 | E6: added a tested proposal for a continuous temperature curve across days. No package code changed. |
 | 2026-12-30 | E2, E8, E12 and M7 fixed: `clearskyrad()` and its C++ version, `swdownscale()` (new `skyview` argument), `.cfcelev()` and `calculate_terrain_shading()`; help page updated; tests added in `test-climatefunctions.R` and `test-spatialdownscale.R`. |
+| 2026-12-30 | E9 fixed: `temphrly_downscale()` uses real shortwave radiation for cold-air drainage, and both temperature functions test wind at the matching height; limitations noted; tests added in `test-spatialdownscale.R`. |
