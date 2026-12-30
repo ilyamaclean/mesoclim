@@ -192,13 +192,13 @@ double clearskyradCpp(int jd, double lt, double lat, double lon, double tc = 15.
     double z = solzenCpp(jd, st, lat, lon);
     double Ic = 0.0;
     if (z <= M_PI / 2) {
-        double m = 35 * cos(z) * pow(1224 * cos(z) * cos(z) + 1, -0.5);
+        double m = 35 * pow(1224 * cos(z) * cos(z) + 1, -0.5);
         double TrTpg = 1.021 - 0.084 * sqrt(m * 0.00949 * pk + 0.051);
         double xx = log(rh / 100) + ((17.27 * tc) / (237.3 + tc));
         double Td = (237.3 * xx) / (17.27 - xx);
-        double u = exp(0.1133 - log(3.78) + 0.0393 * Td);
+        double u = exp(0.1133 - log(3.78) + 0.0393 * (Td * 1.8 + 32)); // requires dew point in deg F
         double Tw = 1 - 0.077 * pow(u * m, 0.3);
-        double Ta = 0.935 * m;
+        double Ta = pow(0.935, m);
         double od = TrTpg * Tw * Ta;
         Ic = 1352.778 * cos(z) * od;
     }
@@ -277,7 +277,7 @@ std::vector<double> clearskyraddCpp(std::vector<int>& jd, double lat)
     for (size_t i = 0; i < Ic.size(); ++i) {
         Ic[i] = 0;
         for (int j = 0; j < 1440; ++j) {
-            double lt = j / 60;
+            double lt = j / 60.0;
             Ic[i] = Ic[i] + clearskyradCpp(jd[i], lt, lat, 0.0, 15.0, 80.0, 101.3);
         }
         Ic[i] = Ic[i] / 1440;

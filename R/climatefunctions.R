@@ -453,16 +453,17 @@ converthumidity <- function (h, intype = "relative", outtype = "vapour pressure"
 #' print(sum(csr))
 clearskyrad <- function(jd, lt, lat, long, tc = 15, rh = 80, pk = 101.3) {
   sa<-.solalt(lt,lat,long,jd)*pi/180
-  m<-35*sin(sa)*((1224*sin(sa)^2+1)^(-0.5))
+  m<-35/sqrt(1224*sin(sa)^2+1)
   TrTpg<-1.021-0.084*(m*0.00949*pk+0.051)^0.5
   xx<-log(rh/100)+((17.27*tc)/(237.3+tc))
   Td<-(237.3*xx)/(17.27-xx)
-  u<-exp(0.1133-log(3.78)+0.0393*Td)
+  u<-exp(0.1133-log(3.78)+0.0393*(Td*1.8+32)) # requires dew point in deg F
   Tw<-1-0.077*(u*m)^0.3
-  Ta<-0.935*m
+  Ta<-0.935^m
   od<-TrTpg*Tw*Ta
   Ic<-1352.778*sin(sa)*TrTpg*Tw*Ta
   Ic[is.na(Ic)]<-0
+  Ic[sa<=0]<-0
   Ic
 }
 
@@ -602,12 +603,10 @@ calculate_terrain_shading<-function(dtm, steps=36, toArrays=FALSE, skyview_only=
   if(!skyview_only) hor<-array(NA,dim=c(dim(dtm)[1:2],steps))
   for (i in 1:steps){
     h<-.horizon(dtm,(i-1)*(360/steps))
-    sv<-sv+atan(h)
+    sv<-sv+1/(1+h^2) # cos^2 of horizon angle
     if(!skyview_only) hor[,,i]<-h
   }
   sv<-sv/steps
-  sv<-tan(sv)
-  sv<-0.5*cos(2*sv)+0.5
 
   if(!toArrays){
     sv<-.rast(sv,dtm)

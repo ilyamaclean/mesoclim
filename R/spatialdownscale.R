@@ -390,6 +390,8 @@ lwdownscale<-function(lwrad, tc, tcf, rh, rhf, tme, dtmf, dtmc, skyview=NA,
 #' for terrain shading. If TRUE, total downward shortwave radiation is partioned into its
 #' direct and diffuse components, the latter adjusted by sky view and the former set
 #' to zero if the sun is below the horizon, which is computed explicitly.
+#' @param skyview optional SpatRaster of sky view factors (0-1) matching `dtmf`, as returned by
+#' [calculate_terrain_shading()]. Calculated if NA. Ignored if `terrainshade = FALSE`.
 #' @return if `terrainshade = FALSE` a multi-layer SpatRast of total shortwave radiation
 #' (W/m^2) matching the resolution of dtmf. If if `terrainshade = TRUE` a list of wrapped multi-layer
 #' SpatRasts of (1) total direct and difuse shortwave radiation (W/m^2) and (2) diffuse-only radiation  (W/m^2).
@@ -421,7 +423,7 @@ lwdownscale<-function(lwrad, tc, tcf, rh, rhf, tme, dtmf, dtmc, skyview=NA,
 #' hrswf<-swdownscale(hrsw,dtmf=terra::rast(system.file('extdata/dtms/dtmf.tif',package='mesoclim')), dtmc=climdata$dtm,terrainshade = TRUE)
 #' terra::panel(c(hrswf$swf[[2]],hrswf$swf[[7]],hrswf$swf[[14]],hrswf$swf[[20]]),main=paste0("SW down ",c(1,6,13,19),"hrs on 1/5/2018"))
 swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swrad)[3],
-                      hor=NA, terrainshade = FALSE) {
+                      hor=NA, terrainshade = FALSE, skyview=NA) {
   if(inherits(swrad,'SpatRaster') & inherits(tme,"logical")) tme<-as.POSIXlt(terra::time(swrad))
   if(inherits(tme,"logical")) stop("swdownscale requires tme parameter or spatraster with time!!!")
   # Work out whether daily or not
@@ -443,6 +445,9 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
   csr<-array(clearskyradmCpp(jd,lt,as.vector(lats),as.vector(lons),hourly),dim=dim(swrad))
 
   # Calculate clear-sky fraction and elevation adjust it
+  # Radiation above the clear-sky value is added back after downscaling
+  excess<-pmax(.is(swrad)-csr,0)
+  excess[is.na(excess)]<-0
   csfc<-.is(swrad)/csr
   csfc[is.na(csfc)]<-0.5
   csfc[csfc>1]<-1
@@ -476,6 +481,7 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
   }
 
   swradf<-.rast(csrf,dtmf)*csf
+  if(any(excess>0)) swradf<-swradf+.resample(.rast(excess,dtmc),dtmf)
 
   if (terrainshade) {
     if(!hourly) swradfh<-.ehr(.is(swradf)) else swradfh<-.is(swradf)
@@ -487,7 +493,7 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
       azi<-.solazi(lt, mean(lats,na.rm=TRUE),mean(lons,na.rm=TRUE),jd)
     } else {  # daily (expand to hour)
       # replicate clear sky fraction 24 times
-      csrfh<-.ehr(csrf)
+      csfh<-.ehr(.is(csf))
       # Calculate clear sky radiation hourly
       lth<-rep(c(0:23),dim(csrf)[3])
       jdh<-rep(jd,each=24)
@@ -497,11 +503,14 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
       lats<-.is(mask(lats,dtmf))
       lons<-.is(mask(lons,dtmf))
       cs<-array(clearskyradmCpp(jdh,lth,as.vector(lats),as.vector(lons)),dim=c(dim(dtmf)[1:2],length(jdh)))
-      rad<-cs*csrfh
+      rad<-cs*csfh
+      # Distribute daily radiation over hours in proportion to clear-sky radiation
+      m<-.ehr(.hourtoday(rad))
+      swradfh<-ifelse(m>0,rad/m*swradfh,swradfh)
       swf<-matrix(rad,ncol=length(jdh))
       dp<-difpropmCpp(swf,jdh,lth,as.vector(lats),as.vector(lons))
-      dp<-array(dp,dim=dim(csrfh))
-      ze<-array(solzenmCpp(jdh,lth,as.vector(lats),as.vector(lons)),dim=c(dim(dtmf)[1:2],dim(csrfh)[3]))
+      dp<-array(dp,dim=dim(csfh))
+      ze<-array(solzenmCpp(jdh,lth,as.vector(lats),as.vector(lons)),dim=c(dim(dtmf)[1:2],dim(csfh)[3]))
       azi<-.solazi(lth, mean(lats,na.rm=TRUE),mean(lons,na.rm=TRUE),jdh)
     }
     # Calculate horizon angle in 24 directions if required
@@ -519,7 +528,8 @@ swdownscale<-function(swrad, tme=NA, dtmf, dtmc, patchsim = FALSE, nsim= dim(swr
     shadowmask[hora>tan(alt)]<-0
     shadowmask[(90-ze)<0]<-0
     # Calculate sky view
-    svf<-.rta(calculate_terrain_shading(dtmf,skyview_only=TRUE),dim(shadowmask)[3])
+    if(!inherits(skyview,"SpatRaster")) skyview<-calculate_terrain_shading(dtmf,skyview_only=TRUE)
+    svf<-.rta(skyview,dim(shadowmask)[3])
 
     # Adjust radiation to account for sky view factor
     drf<-dp*svf*swradfh
@@ -972,7 +982,7 @@ spatialdownscale<-function(climdata, sst, dtmf, dtmm = NA, basins = NA, wca=NA, 
     nsim<-round((dtr/sze)*dim(swrad)[3])+1
     if (nsim > dim(swrad)[3]) nsim<-dim(swrad)[3]
   } else nsim<-dim(swrad)[3]
-  swf<-swdownscale(swrad,tme,dtmf,dtmc,patchsim,nsim,horizon,terrainshade)
+  swf<-swdownscale(swrad,tme,dtmf,dtmc,patchsim,nsim,horizon,terrainshade,skyview)
   totswrad<-swf$swf
   if (terrainshade) {
     difrad<-swf$drf
