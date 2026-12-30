@@ -48,7 +48,7 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 
 **Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6–E12, E27 and E28 are untested proposals.
 
-**Order of work:** E1, E2 and E7–E12 are fixed. Fix E3–E6 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
+**Order of work:** E1, E2 and E6–E12 are fixed. Fix E3–E5 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
 
 #### Errors that affect normal results
 
@@ -59,7 +59,7 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | **E3** (T3) | **Hourly rain leaks between days.** Rain is interpolated between middays: daily totals of 10, 0, 0, 5, 0, 0 mm become 8.65, 1.15, 0.68, 3.75, 0.57, 0. | `prec_dailytohourly()` (`R/temporaldownscale.R:607`) | Stop-gap: `.daytohour(prec/24, Spline=FALSE)`. Method choice: action 1. | Tested |
 | **E4** (T8) | **Extra wet days go to the driest days**, not the wettest as intended. Affects downscaled and bias-corrected rain. | `rainadjustv()` (`src/mesoclimCpp.cpp:709`), used through `rainadjustm()` by `precipdownscale()`, `precipcorrect()` and `precipcorrect_apply()` | Sort `rrain` in descending order | Tested |
 | **E5** (SP-05) | **Dry periods give all `NaN` rain; runs under 10 timesteps fail.** 0/0 when a cell's total is zero, and a 10-step moving average on a shorter series. | `rainadjustv()` (`src/mesoclimCpp.cpp:731`); `.mav()` (`R/workerfunctions.R:72`), called at `R/spatialdownscale.R:759` and `R/biascorrect_functions.R:229, 298` | Return zeros if `rtot<=0` or `rsum==0`; limit the window to the series length | Tested |
-| **E6** (T1) | **Hourly temperature jumps at midnight**, by up to 5.0 °C in Cornwall and 6.2 °C in Devon (ERA5 test, January–August 2024). See *Detail* below. | `hourlytempv()` (`src/mesoclimCpp.cpp:418`), `tempintdayCpp()` (`:356`) | Replace with one continuous curve across days. See the six steps below. | Tested; fix tested as an R prototype |
+| **E6** (T1) | **FIXED 30 Dec 2026.** Hourly temperature jumped at midnight, by up to 5.0 °C in Cornwall and 6.2 °C in Devon (ERA5 test, January–August 2024). See *Resolution* below. | `hourlytempv()` (`src/mesoclimCpp.cpp`), `temp_dailytohourly()` | One continuous curve across days | Tested; regression tests added |
 | **E7** (T2) | **FIXED 30 Dec 2026.** Cells used other cells' coordinates, cut to whole degrees: up to 3.2 °C error on a UK-wide test grid, 0.7 °C on the SW sample. | `temp_dailytohourly()` (`R/temporaldownscale.R`); `hourlytempm()` (`src/mesoclimCpp.cpp`) | Removed `t()`; `lat`/`lon` now `double`. The `t()` in `swrad_dailytohourly()` is correct: it matches its row-order `values()` call. | Tested; regression test added |
 | **E8** (SP-02) | **FIXED 30 Dec 2026.** Daily diffuse radiation was wrong with `terrainshade=TRUE`: 94 against 134 W/m² from the hourly route in May. See *Resolution* below. | `swdownscale()`, daily branch | Uses the clear-sky fraction and weights hours by radiation | Tested; regression test added |
 | **E9** (SP-07) | **FIXED 30 Dec 2026.** Hourly cold-air drainage was applied in the daytime, because `swrad=0` was hard-coded: 16% of 10:00–15:00 cell-hours qualified. See *Resolution* below. | `temphrly_downscale()`, `tempdaily_downscale()` (`R/spatialdownscale.R`) | Real `swrad` is used for hourly data; wind and test heights now match | Tested; regression tests added |
@@ -67,7 +67,7 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | **E11** (SP-03) | **FIXED 30 Dec 2026.** Basins were wrongly merged on grids over 250 × 250 cells, affecting cold-air drainage. On `lizard50m.tif` there are now 689 basins, one per low point (554 before), and the largest covers 4% of the area (22% before). | `basindelin()` (`R/climatefunctions.R`) | Grids of any size are processed whole (2500 × 2500 cells in 7 s); the tiling functions and `renumberbasin()` are removed. **Recalculate any saved basin rasters** for grids over 250 × 250 cells. | Tested; regression tests added |
 | **E12** (SP-19) | **FIXED 30 Dec 2026.** Sky view was wrong: 0.702 against 0.750 for an even 30° horizon, 0.838 against 0.750 for a valley. See *Resolution* below. | `calculate_terrain_shading()` (`R/climatefunctions.R`) | Averages cos² of the horizon angle over directions | Tested; regression test added |
 
-#### E1, E2, E8, E9 and E12 resolution; E6 detail
+#### E1, E2, E6, E8, E9 and E12 resolution
 
 **E1: longwave sign (fixed)**
 - `lwdownscale()` now scales clear-sky emissivity by fine-scale temperature and humidity, keeping the coarse cloud effect (similar to TopoSCALE [2]). New arguments: `rh`, `rhf`, `tsf`.
@@ -90,45 +90,20 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 - **Still to check:** clear-sky values against summer observations; and `.cfcelev()`, whose empirical coefficients may have been fitted with the old clear-sky values.
 - **Limit:** spreading January daily totals over hours isn't improved (RMSE 19.8 → 20.6 W/m²), because light under cloud is flatter through the day than clear-sky radiation.
 
-**E6: hourly temperature jumps**
+**E6: hourly temperature jumps (fixed)**
+- Each day's minimum (dawn) and maximum (peak) are placed at the hour they occur within that UTC day, then joined across days: a sine curve from dawn to peak and on to sunset, then exponential decay to the next day's minimum. `srte` still sets the speed of decay.
+- Midnight values are adjusted to lie within the range of both adjoining days, or midway if their ranges don't overlap. Daily minimum and maximum are matched exactly.
+- Also handled: missing days (only those days are NA), equal `tmin` and `tmax`, dawn or peak on another UTC day, and polar day and night.
 
-*Causes*
-1. The trend towards the next day's minimum should start at sunset, but `lt + stt > dl` compares time of day with day *length*. It starts at about 16:00 with a 16-hour day and 08:00 with an 8-hour day, causing a step.
-2. Hours before dawn should continue cooling from the previous day's sunset, but are calculated from the current day's maximum.
-3. Each day is then rescaled separately to match its own minimum and maximum, so neighbouring days don't meet at midnight.
-
-Starting the trend at sunset (`lt + stt > sr + dl`) fixes cause 1 only.
-
-*Proposed method.* Build the whole series on one hourly axis, `t` = hours since 00 UTC on day 1. For each day `i`, `dl` (day length), `stt` (solar time offset) and `ng` (`ngtp`, sunset temperature as a fraction of the daily range) are calculated as now.
-
-| Step | Calculation |
-|---|---|
-| 1. Times | `dawn = 24(i−1) + round(12 − dl/2 − stt)`; `sunset = 24(i−1) + 12 + dl/2 − stt`; `peak = round(dawn + rho/2)`, where `rho = π(sunset − dawn)/(π − asin(ng))`. Rounding puts the minimum and maximum exactly on an hour. |
-| 2. Dawn to peak | `tmn + (tmx − tmn)·sin(π/2·(t − dawn)/(peak − dawn))` |
-| 3. Peak to sunset | `tmn + (tmx − tmn)·sin(π/2 + (π/2 − asin(ng))·(t − peak)/(sunset − peak))`, ending at `Tss = tmn + (tmx − tmn)·ng` |
-| 4. Sunset to next dawn | `tmn[i+1] + (Tss[i] − tmn[i+1])·f`, where `f = (exp(−c·u) − exp(−c))/(1 − exp(−c))`, `c = log(ng/srte)` and `u` runs from 0 at sunset to 1 at the next dawn. Use `f = 1 − u` if `c` is near 0. |
-| 5. Midnight | Let `V` be the step 4 value at midnight, `lo = max(tmn[i], tmn[i+1])` and `hi = min(tmx[i], tmx[i+1])`. The target `B` is `V` limited to `lo`–`hi`, or `(lo + hi)/2` if `lo > hi`. Add `B − V`, scaled linearly from 0 at sunset to 1 at midnight and back to 0 at dawn. |
-| 6. Limits | Limit each hour to its own day's `tmn`–`tmx`. This replaces the daily rescaling. |
-
-Before the first dawn, use day 1's `Tss` 24 hours earlier; after the last sunset, cool towards the last day's own `tmn`.
-
-*Test.* Daily minimum and maximum were taken from hourly ERA5 (January–August 2024, four land cells), the hours rebuilt, and the result compared with the original hours. All versions match the daily minimum and maximum exactly.
+*Test.* Hourly temperatures rebuilt from daily extremes and compared with ERA5 (January–August 2024, four land cells).
 
 | Largest midnight step / hourly RMSE (°C) | Cornwall | Devon | Central Spain | Southern Spain |
 |---|---|---|---|---|
 | ERA5 | 1.3 / – | 2.2 / – | 4.1 / – | 4.2 / – |
-| Current code | 5.0 / 0.96 | 6.2 / 1.10 | 4.9 / 1.25 | 4.3 / 1.12 |
-| Switch at sunset only | 5.0 / 0.95 | 6.2 / 1.09 | 5.0 / 1.23 | 4.3 / 1.11 |
-| **Proposed** | **0.7 / 0.88** | **0.9 / 1.03** | **1.4 / 1.23** | **1.6 / 1.18** |
+| Old | 5.0 / 0.96 | 6.2 / 1.10 | 4.9 / 1.25 | 4.3 / 1.12 |
+| **New** | **0.7 / 0.88** | **0.9 / 1.03** | **1.4 / 1.23** | **1.6 / 1.18** |
 
-- The main gain is continuity; hourly accuracy improves by about 7% in SW England, but is 5% worse in southern Spain. Real fronts passing at midnight are smoothed out.
-- The `srte` default of 0.09 is still close to the best value for SW England.
-
-*Implementation*
-- Rewrite `hourlytempv()` to build the whole series, and delete `tempintdayCpp()`. This also removes the read past the end of `tmn` (`:432`). The arguments of `temp_dailytohourly()` don't change; update its `@details`.
-- Not covered by the prototype: missing values, dawn falling on the previous UTC day (assign each dawn and peak to the UTC day it falls in), and polar day or night (`dl` of 24 or 0).
-- Regression tests: exact daily minimum and maximum, a limit on midnight steps, the special cases above, and RMSE against the January ERA5 sample (`era5_sample.nc`; over 40 cells: current code 1.03 °C, prototype 0.92 °C).
-- Results that will change: hourly temperature, humidity and longwave, and daily means (average bias in Cornwall −0.24 → −0.10 °C). Do this before recalibrating the coastal coefficients (action 2).
+- **Limitations:** real fronts passing at midnight are smoothed out; hourly accuracy is 5% worse in southern Spain; and steps remain where the coldest or warmest time of day is close to 00 UTC (such as east Asia and the central Pacific), because each UTC day's extremes are matched exactly.
 
 **E8: daily diffuse radiation (fixed)**
 - `swdownscale()` now partitions hourly radiation using the clear-sky fraction, and spreads each daily mean over hours in proportion to clear-sky radiation.
@@ -167,7 +142,7 @@ Before the first dawn, use day 1's `Tss` 24 hours earlier; after the last sunset
 | **E20** (SP-16) | **`tmin` > `tmax` check** misses inversions on some days, and fails when only some cells are inverted on every day. | `tempdaily_downscale()` (`R/spatialdownscale.R:132`) | `if (any(global(diurnal,"max",na.rm=TRUE)>0))` | Replicated |
 | **E21** (T17) | **`checkinputs()`:** a typo (`min_teimstep`) fails on irregular timesteps, and the lower pressure limit uses the minimum elevation, so valid high-altitude pressure is rejected (84 kPa at 1500 m). | `checkinputs()` (`R/data_functions.R:190, 240`) | Correct the name; use `mxelev` for `mnp` | Tested |
 | **E22** (SP-17) | **R `difprop()` treats solar altitude as zenith:** 0.25 against 0.84 from the C++ version at noon. The two versions also differ in the `sigma3` exponent. | `difprop()` (`R/climatefunctions.R:448`); `difpropCpp()` (`src/mesoclimCpp.cpp:229`) | `z <- 90 - .solalt(...)`; make the C++ term a power (`^0.834`) | Tested; `sigma3` read |
-| **E23** (T12, SP-24) | **`tmin` equal to `tmax`** gives `NaN` for the day with raster input. `difpropmCpp()` reads outside its data for a single timestep. | `temp_dailytohourly()` (`R/temporaldownscale.R:69–71`); `difpropmCpp()` (`src/mesoclimCpp.cpp:320`) | Apply the vector input's 0.01 °C guard to rasters; test column 0 | Tested; `difpropmCpp()` read |
+| **E23** (SP-24) | **`difpropmCpp()`** reads outside its data for a single timestep. | `difpropmCpp()` (`src/mesoclimCpp.cpp:320`) | Test column 0 | Read |
 | **E24** (SP-22) | **Fallback wind call** passes heights as `wca` and `zi`. Only when `uzf` isn't supplied. | `temphrly_downscale()` (`R/spatialdownscale.R:277`) | Name the arguments: `zi=whgti, zo=thgto` | Read |
 | **E25** (SP-23) | **SST gap filling:** the 5-cell fill overwrites the 2-cell fill. | `.spatinterp()` (`R/workerfunctions.R:200–203`) | Recalculate `s` before the 5-cell fill | Read |
 | **E26** (T20) | **360-day calendar filling** interpolates rain, which can create false wet days. | `.fill_calendar_data()` (`R/ukcp_functions.R:171`) | Treat precipitation separately | Read |
@@ -298,3 +273,4 @@ The causes were confirmed by reading the code. Except where noted, the figures a
 | 2026-12-30 | E9 fixed: `temphrly_downscale()` uses real shortwave radiation for cold-air drainage, and both temperature functions test wind at the matching height; limitations noted; tests added in `test-spatialdownscale.R`. |
 | 2026-12-30 | E11 fixed: `basindelin()` no longer tiles large grids; `.basindelin_big()`, `.docolumn()`, `.basinmosaic()` and `renumberbasin()` removed; tests added in `test-climatefunctions.R`. |
 | 2026-12-30 | E10 fixed with a shared `.centrewinddir()`; E27 (`checkinputs()`) and E28 (`Tpsdownscale()`) found and fixed; E29 (`get_dem()`) added; help page updated; tests added in `test-spatialdownscale.R`, `test-data_functions.R` and `test-climatefunctions.R`. |
+| 2026-12-30 | E6 fixed: `hourlytempv()` rewritten and `tempintdayCpp()` removed; `tmin` equal to `tmax` (E23) also fixed; help page and vignette 3 updated; tests added in `test-temporaldownscale.R`. |

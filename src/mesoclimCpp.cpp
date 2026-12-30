@@ -352,64 +352,115 @@ NumericMatrix solzenmCpp(std::vector<int> jd, std::vector<double> lt, std::vecto
     NumericMatrix zd = convertoRmatrix(z);
     return(zd);
 }
-// ** Calculates 24 hourly temperatures for daily data
-std::vector<double> tempintdayCpp(double tmn, double tmnn, double tmx, double dl, double stt, double lat, double lon, double srte = 0.09)
+// ** Timing of daily temperature cycle, in hours relative to 00 UTC of each day ** //
+struct DayCycle {
+    double dawn;   // hour of minimum temperature
+    double peak;   // hour of maximum temperature
+    double sunset; // equals peak if there is no sunset
+    double ngtp;   // sunset temperature as a fraction of daily range
+};
+DayCycle daycycleCpp(double tmn, double tmx, int jd, double lat, double lon)
 {
-    // Calculate predicted night fraction
-    double ngtp = 0.04187957 * ((tmx - tmn) * (1 - dl / 24)) + 0.4372056;
-    if (ngtp < 0.01) ngtp = 0.01;
-    if (ngtp > 0.99) ngtp = 0.99;
-    // Calculate sunrise time
-    double sr = 12 - 0.5 * dl;
-    // Calculate solar time after sunrise
-    std::vector<double> thour(24);
-    for (int lt = 0; lt < 24; lt++) {
-        double st = lt + stt - sr; // solar time after sunrise
-        if (st < 0) st = st + 24;
-        if (st > 24) st = st - 24;
-        if (dl == 24) {
-            thour[lt] = (tmx - tmn) * sin((M_PI * st) / 28) + tmn;
-            double gr = (tmnn - tmn) * (st / 24);
-            thour[lt] = thour[lt] + gr;
+    DayCycle c;
+    double dl = daylengthCpp(jd, lat);
+    double stt = soltimeCpp(jd, 0, lon);
+    c.ngtp = 0.04187957 * ((tmx - tmn) * (1 - dl / 24)) + 0.4372056;
+    c.ngtp = std::min(std::max(c.ngtp, 0.01), 0.99);
+    if (dl == 0) { // polar night: minimum at solar midnight and maximum at solar noon
+        c.dawn = std::round(-stt);
+        c.peak = c.dawn + 12;
+        c.sunset = c.peak;
+        return c;
+    }
+    c.dawn = std::round(12 - dl / 2 - stt);
+    c.sunset = 12 + dl / 2 - stt;
+    double rho = M_PI * (c.sunset - c.dawn) / (M_PI - asin(c.ngtp));
+    c.peak = std::round(c.dawn + rho / 2);
+    c.dawn = std::min(c.dawn, c.peak - 3); // at least three hours of warming on very short days
+    c.sunset = std::max(c.sunset, c.peak);
+    return c;
+}
+// Daily minimum or maximum placed on a continuous hourly axis
+struct TempPoint {
+    double t;
+    double temp;
+    bool ismax;
+    double sunset; // for maxima only
+    double tsunset;
+    double ngtp;
+};
+// ** Hourly temperatures between consecutive daily extremes ** //
+double tempbetweenCpp(double t, const TempPoint& a, const TempPoint& b, double srte)
+{
+    double u = (t - a.t) / (b.t - a.t);
+    if (a.ismax == b.ismax) return a.temp + (b.temp - a.temp) * u;
+    if (b.ismax) return a.temp + (b.temp - a.temp) * sin(M_PI / 2 * u);
+    // No sunset, or night too short for a separate decay
+    if (a.sunset <= a.t || b.t - a.sunset < 3) return b.temp + (a.temp - b.temp) * (1 + cos(M_PI * u)) / 2;
+    if (t <= a.sunset) {
+        double base = (a.tsunset - a.ngtp * a.temp) / (1 - a.ngtp);
+        double phase = (M_PI / 2 - asin(a.ngtp)) * (t - a.t) / (a.sunset - a.t);
+        return base + (a.temp - base) * cos(phase);
+    }
+    double un = (t - a.sunset) / (b.t - a.sunset);
+    double c = log(a.ngtp / std::max(srte, 1e-6));
+    double f = 1 - un;
+    if (std::abs(c) > 1e-6) f = (exp(-c * un) - exp(-c)) / (1 - exp(-c));
+    return b.temp + (a.tsunset - b.temp) * f;
+}
+// ** Hourly temperatures for a run of days without missing values ** //
+void temprunCpp(const std::vector<double>& tmn, const std::vector<double>& tmx, const std::vector<int>& jd,
+    double lat, double lon, double srte, int first, int last, std::vector<double>& out)
+{
+    // Place extremes at hours within their own UTC day, repeating the first and last days at either end
+    std::vector<TempPoint> pts;
+    for (int d = first - 1; d <= last + 1; ++d) {
+        int i = std::min(std::max(d, first), last);
+        DayCycle c = daycycleCpp(tmn[i], tmx[i], jd[i], lat, lon);
+        double day = 24.0 * (d - first);
+        double dawn = c.dawn - 24 * std::floor(c.dawn / 24);
+        double shift = 24 * std::floor(c.peak / 24);
+        TempPoint mn = { day + dawn, tmn[i], false, 0, 0, 0 };
+        TempPoint mx = { day + c.peak - shift, tmx[i], true, day + c.sunset - shift,
+            tmn[i] + (tmx[i] - tmn[i]) * c.ngtp, c.ngtp };
+        if (mn.t < mx.t) { pts.push_back(mn); pts.push_back(mx); }
+        else { pts.push_back(mx); pts.push_back(mn); }
+    }
+    int nh = 24 * (last - first + 1);
+    std::vector<double> h(nh);
+    size_t k = 0;
+    for (int t = 0; t < nh; ++t) {
+        while (pts[k + 1].t <= t) ++k;
+        h[t] = tempbetweenCpp(t, pts[k], pts[k + 1], srte);
+    }
+    // Adjust temperatures at midnight to lie within the range of both days
+    k = 0;
+    for (int d = first + 1; d <= last; ++d) {
+        double m = 24.0 * (d - first);
+        while (pts[k + 1].t <= m) ++k;
+        if (pts[k].t == m) continue;
+        double start = pts[k].t;
+        double end = pts[k + 1].t;
+        if (pts[k].ismax && !pts[k + 1].ismax && end - pts[k].sunset >= 3) {
+            if (pts[k].sunset < m) start = pts[k].sunset;
+            else if (pts[k].sunset > m) end = pts[k].sunset;
         }
-        else if (dl == 0) {
-            st = lt + stt; // solar time after sunrise
-            if (st < 0) st = st + 24;
-            if (st > 24) st = st - 24;
-            thour[lt] = (tmx - tmn) * sin((M_PI * st) / 24) + tmn;
-            double gr = (tmnn - tmn) * (st / 24);
-            thour[lt] = thour[lt] + gr;
-        }
-        else {
-            double k = -(24 - dl) / log(srte / ngtp);
-            double ph = -0.5 * dl * ((M_PI / (asin(ngtp) - M_PI)) + 1);
-            double rho = dl + 2 * ph;
-            if (st > dl) {
-                thour[lt] = ngtp * exp(-(st - dl) / k);
-            }
-            else {
-                thour[lt] = sin((M_PI * st) / rho);
-            }
-            // Adjust by tmax and tmin
-            thour[lt] = (tmx - tmn) * thour[lt] + tmn;
-            // Apply gradient to times after sunset as tmn is next day
-            if (lt + stt > dl) {
-                double gr = (tmnn - tmn) * (st - dl) / (24 - dl);
-                thour[lt] = thour[lt] + gr;    
-            }
+        double lo = std::max(tmn[d - 1], tmn[d]);
+        double hi = std::min(tmx[d - 1], tmx[d]);
+        double v = h[24 * (d - first)];
+        double target = (lo <= hi) ? std::min(std::max(v, lo), hi) : (lo + hi) / 2;
+        for (int t = std::max(0, (int)std::ceil(start)); t < nh && t < end; ++t) {
+            double w = (t <= m) ? (t - start) / (m - start) : (end - t) / (end - m);
+            h[t] += (target - v) * w;
         }
     }
-    // Adjust to ensure tmax and tmin match
-    double ptmx = thour[0];
-    double ptmn = thour[0];
-    for (int lt = 1; lt < 24; lt++) {
-        if (thour[lt] > ptmx) ptmx = thour[lt];
-        if (thour[lt] < ptmn) ptmn = thour[lt];
+    // Limit to each day's range
+    for (int t = 0; t < nh; ++t) {
+        int i = first + t / 24;
+        double lo = std::min(tmn[i], tmx[i]);
+        double hi = std::max(tmn[i], tmx[i]);
+        out[24 * first + t] = std::min(std::max(h[t], lo), hi);
     }
-    double b = (ptmx - ptmn) / (tmx - tmn);
-    double a = b * tmn - ptmn;
-    for (int lt = 0; lt < 24; lt++) thour[lt] = (thour[lt] + a) / b;
-    return(thour);
 }
 // ** Interpolates hourly temperature (vector) ** //
 // 'hourlytemp
@@ -419,33 +470,20 @@ std::vector<double> hourlytempv(std::vector<double> tmn, std::vector<double> tmx
     std::vector<int> year, std::vector<int> month, std::vector<int> day,
     double lat, double lon, double srte = 0.09)
 {
-    int nrow = tmn.size();
-    std::vector<std::vector<double>> thour(nrow, std::vector<double>(24, 0.0));
-    for (int i = 0; i < nrow; ++i) {
-        // Calculate jd
-        int jd = juldayCpp(year[i], month[i], day[i]);
-        // Calculate sunrise time
-        double dl = daylengthCpp(jd, lat);
-        double stt = soltimeCpp(jd, 0, lon);
-        double sr = stt + 12 - 0.5 * dl;
-        if (sr > 0) { // Sunrise in current day
-            double tmnn = tmn[i+1];
-            if (i == (nrow - 1)) tmnn = tmn[nrow - 1];
-            thour[i] = tempintdayCpp(tmn[i], tmnn, tmx[i], dl, stt, lat, lon, srte);
-        }
-        else { // sunrise in previous day
-            double tmnp = tmn[0];
-            if (i > 0) tmnp = tmn[i - 1];
-            thour[i] = tempintdayCpp(tmnp, tmn[i], tmx[i], dl, stt, lat, lon, srte);
-        }
-
+    int n = tmn.size();
+    std::vector<int> jd(n);
+    for (int i = 0; i < n; ++i) jd[i] = juldayCpp(year[i], month[i], day[i]);
+    std::vector<double> out(n * 24, NA_REAL);
+    // Process each run of days without missing values separately
+    int i = 0;
+    while (i < n) {
+        if (std::isnan(tmn[i]) || std::isnan(tmx[i])) { ++i; continue; }
+        int last = i;
+        while (last + 1 < n && !std::isnan(tmn[last + 1]) && !std::isnan(tmx[last + 1])) ++last;
+        temprunCpp(tmn, tmx, jd, lat, lon, srte, i, last, out);
+        i = last + 1;
     }
-    std::vector<double> thourv;
-    thourv.reserve(nrow * 24);
-    for (const auto& row : thour) {
-        thourv.insert(thourv.end(), row.begin(), row.end());
-    }
-    return thourv;
+    return out;
 }
 // ** Interpolates hourly temperature (matrix) ** //
 // 'hourlytemp
