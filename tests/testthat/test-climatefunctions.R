@@ -47,3 +47,31 @@ test_that("sky view matches exact values for idealised horizons", {
   expect_equal(sky_view(function(a) if (a < 180) 60 else 0), 0.625)
   expect_equal(sky_view(function(a) if ((a %/% 90) %% 2 == 0) 45 else 0), 0.75)
 })
+
+# Bowls of `width` cells, each a separate basin about (width / 2)^2 m deep
+bowls <- function(n, width) {
+  p <- (seq_len(n) - 0.5) %% width - width / 2
+  terra::rast(outer(p, p, function(x, y) x^2 + y^2), crs = "EPSG:27700")
+}
+
+test_that("basindelin finds each basin on grids of any size", {
+  for (width in c(75, 100)) {
+    for (method in c("any", "steepest")) {
+      basins <- basindelin(bowls(300, width), boundary = 2, method = method)
+      expect_equal(length(unique(terra::values(basins)[, 1])), (300 / width)^2)
+    }
+  }
+})
+
+test_that("basindelin finds one basin per low point on a large real landscape", {
+  dtm <- terra::rast(system.file("extdata/dtms/lizard50m.tif", package = "mesoclim"))
+  basins <- basindelin(dtm)
+  expect_equal(is.na(terra::values(basins)), is.na(terra::values(dtm)), ignore_attr = TRUE)
+  # Low points are areas of equal elevation with no lower neighbour
+  elev <- terra::values(dtm)[, 1]
+  land <- !is.na(elev)
+  level <- terra::values(terra::patches(dtm, directions = 8, values = TRUE))[, 1]
+  lowest <- terra::values(terra::focal(dtm, 3, "min", na.rm = TRUE))[, 1]
+  has_lower <- tapply(lowest[land] < elev[land], level[land], any)
+  expect_equal(max(terra::values(basins), na.rm = TRUE), sum(!has_lower))
+})

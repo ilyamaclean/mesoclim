@@ -46,9 +46,9 @@ This audit is kept in the repository root and committed so it can be shared. It'
 
 These come from the 15 December 2026 optimisation review (`analyses/mesoclim_optimisation_review_AddTrees.md`, local only), rechecked against the code on `coastal-terravars` on 23 and 28 December 2026. The review's own ID is given in brackets. Line numbers are for `coastal-terravars` on 28 December 2026 and will drift as fixes go in. References [1]–[7] are listed in section 3.
 
-**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6, E7, E8, E9 and E12 are untested proposals.
+**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6, E7, E8, E9, E11 and E12 are untested proposals.
 
-**Order of work:** E1, E2, E7, E8, E9 and E12 are fixed. Fix the rest of E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
+**Order of work:** E1, E2, E7, E8, E9, E11 and E12 are fixed. Fix the rest of E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
 
 #### Errors that affect normal results
 
@@ -64,7 +64,7 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | **E8** (SP-02) | **FIXED 30 Dec 2026.** Daily diffuse radiation was wrong with `terrainshade=TRUE`: 94 against 134 W/m² from the hourly route in May. See *Resolution* below. | `swdownscale()`, daily branch | Uses the clear-sky fraction and weights hours by radiation | Tested; regression test added |
 | **E9** (SP-07) | **FIXED 30 Dec 2026.** Hourly cold-air drainage was applied in the daytime, because `swrad=0` was hard-coded: 16% of 10:00–15:00 cell-hours qualified. See *Resolution* below. | `temphrly_downscale()`, `tempdaily_downscale()` (`R/spatialdownscale.R`) | Real `swrad` is used for hourly data; wind and test heights now match | Tested; regression tests added |
 | **E10** (SP-06) | **Wind direction lookup is always `NA`** (lat/long used on a projected raster), so it falls back to an arithmetic mean of angles. Wrong shelter sector on 2 of 31 days, by up to 163°. | `winddownscale()` (`R/spatialdownscale.R:590–593`) | Extract at the centre in the raster's own CRS; fall back to a vector mean | Tested |
-| **E11** (SP-03) | **Basins are wrongly merged on grids over 250 × 250 cells.** On `lizard50m.tif`, 587 basins become 468 and the largest grows from 4% to 22% of the area. Affects cold-air drainage. | `basindelin()` (`R/climatefunctions.R:122`); then remove `.basindelin_big()`, `.docolumn()` and `.basinmosaic()` (`R/workerfunctions.R:833, 799, 660`) | Always use `.basindelin()`: 0.2 s, against 1.7 s for the tiled version | Tested |
+| **E11** (SP-03) | **FIXED 30 Dec 2026.** Basins were wrongly merged on grids over 250 × 250 cells, affecting cold-air drainage. On `lizard50m.tif` there are now 689 basins, one per low point (554 before), and the largest covers 4% of the area (22% before). | `basindelin()` (`R/climatefunctions.R`) | Grids of any size are processed whole (2500 × 2500 cells in 7 s); the tiling functions and `renumberbasin()` are removed. **Recalculate any saved basin rasters** for grids over 250 × 250 cells. | Tested; regression tests added |
 | **E12** (SP-19) | **FIXED 30 Dec 2026.** Sky view was wrong: 0.702 against 0.750 for an even 30° horizon, 0.838 against 0.750 for a valley. See *Resolution* below. | `calculate_terrain_shading()` (`R/climatefunctions.R`) | Averages cos² of the horizon angle over directions | Tested; regression test added |
 
 #### E1, E2, E8, E9 and E12 resolution; E6 detail
@@ -178,14 +178,14 @@ The causes were confirmed by reading the code. Except where noted, the figures a
 
 | ID | Problem | Functions to modify |
 |---|---|---|
-| **M1** (T4) | Clear-sky radiation is calculated for every cell and minute. Peak memory was about 18–21 copies of the minute-by-minute matrix (re-measured). Calculate it once per latitude and day. | `.clearskyraddaily()` (`R/workerfunctions.R:1363`); callers `swrad_dailytohourly()` and `checkinputs()` |
+| **M1** (T4) | Clear-sky radiation is calculated for every cell and minute. Peak memory was about 18–21 copies of the minute-by-minute matrix (re-measured). Calculate it once per latitude and day. | `.clearskyraddaily()` (`R/workerfunctions.R:1165`); callers `swrad_dailytohourly()` and `checkinputs()` |
 | **M2** | The whole period is held in memory: about 78 copies of the hourly grid for hourly input and 46 for daily. Process in blocks of time and write each to disk. | `spatialdownscale()`, `temporaldownscale()`, `spatialdownscale_tiles()` |
 | **M3** | The memory check underestimates need by up to 46 times, and only warns. | `spatialdownscale()`, `temporaldownscale()` (`mem_info()` calls) |
-| **M4** (SP-09) | One pass over the grid per basin; repeated for every tile and month. | `.cad_multiplier()` (`R/workerfunctions.R:924`), `.flowdir()`, `flowacc()` |
+| **M4** (SP-09) | One pass over the grid per basin; repeated for every tile and month. | `.cad_multiplier()` (`R/workerfunctions.R:728`), `.flowdir()`, `flowacc()` |
 | **M5** (SP-10) | Sun position is calculated per cell and hour, with repeated matrix copies. | `clearskyradmCpp()`, `difpropmCpp()`, `solzenmCpp()` |
 | **M6** (T6, T11) | Slow per-cell loops between daily and hourly. `int` indices overflow above 2³¹ values. | `.daytohour()`, `.hourtoday()`, `.ehr()`, `hourtodayCpp()` |
 | **M8** (T15) | Searches the whole grid once per cell. | `biascorrect_apply()` (`R/biascorrect_functions.R:147`) |
-| **M9** (T20) | Reads whole NetCDF variables before cropping. | `.nctoarray()` (`R/workerfunctions.R:1178`) |
+| **M9** (T20) | Reads whole NetCDF variables before cropping. | `.nctoarray()` (`R/workerfunctions.R:980`) |
 
 ### P1 — correctness and methods
 
@@ -293,3 +293,4 @@ The causes were confirmed by reading the code. Except where noted, the figures a
 | 2026-12-30 | E6: added a tested proposal for a continuous temperature curve across days. No package code changed. |
 | 2026-12-30 | E2, E8, E12 and M7 fixed: `clearskyrad()` and its C++ version, `swdownscale()` (new `skyview` argument), `.cfcelev()` and `calculate_terrain_shading()`; help page updated; tests added in `test-climatefunctions.R` and `test-spatialdownscale.R`. |
 | 2026-12-30 | E9 fixed: `temphrly_downscale()` uses real shortwave radiation for cold-air drainage, and both temperature functions test wind at the matching height; limitations noted; tests added in `test-spatialdownscale.R`. |
+| 2026-12-30 | E11 fixed: `basindelin()` no longer tiles large grids; `.basindelin_big()`, `.docolumn()`, `.basinmosaic()` and `renumberbasin()` removed; tests added in `test-climatefunctions.R`. |
