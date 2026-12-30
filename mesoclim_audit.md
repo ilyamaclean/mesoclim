@@ -46,7 +46,7 @@ This audit is kept in the repository root and committed so it can be shared. It'
 
 These come from the 15 December 2026 optimisation review (`analyses/mesoclim_optimisation_review_AddTrees.md`, local only), rechecked against the code on `coastal-terravars` on 23 and 28 December 2026. The review's own ID is given in brackets. Line numbers are for `coastal-terravars` on 28 December 2026 and will drift as fixes go in. References [1]–[7] are listed in section 3.
 
-**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E6 and E7 are untested proposals. The corrected values in E2 were calculated separately.
+**Evidence:** *Tested* = reproduced by running the package code on small grids. *Replicated* = the faulty lines were run on their own. *Read* = confirmed by reading the code only. This describes the evidence for the error; fixes other than E1, E2, E6, E7, E8 and E12 are untested proposals. The corrected values in E2 were calculated separately.
 
 **Order of work:** E1 and E7 are fixed. Fix the rest of E2–E12 next, each with a regression test, and before recalibrating the coastal coefficients (action 2), because they change the outputs that calibration would use. The current tests all pass, so none of them catch these errors.
 
@@ -55,26 +55,26 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | ID | Problem | Functions to modify | Fix | Evidence |
 |---|---|---|---|---|
 | **E1** (SP-04) | **FIXED 30 Dec 2026.** Longwave elevation correction had the wrong sign. See *Resolution* below. | `lwdownscale()`, `spatialdownscale()` (`R/spatialdownscale.R`) | Rewritten to downscale sky emissivity | Tested; regression tests added |
-| **E2** (a) | **Clear-sky air mass and aerosol terms are wrong.** See *Detail* below. | `clearskyrad()` (`R/climatefunctions.R:577, 583`) **and** `clearskyradCpp()` (`src/mesoclimCpp.cpp:195, 201`) | `m = 35/sqrt(1224cos²z+1)`; `Ta = 0.935^m` | Tested |
+| **E2** (a) | **Clear-sky radiation is too high, most at low sun.** Air mass, aerosol and water vapour terms are wrong. See *Detail* below. | `clearskyrad()` (`R/climatefunctions.R:575`) **and** `clearskyradCpp()` (`src/mesoclimCpp.cpp:189`); `swdownscale()` for the cap | `m = 35/sqrt(1224cos²z+1)`; `Ta = 0.935^m`; dew point in °F; night guard in R; review the cap at 1 | Tested; fix tested as a prototype |
 | **E3** (T3) | **Hourly rain leaks between days.** Rain is interpolated between middays: daily totals of 10, 0, 0, 5, 0, 0 mm become 8.65, 1.15, 0.68, 3.75, 0.57, 0. | `prec_dailytohourly()` (`R/temporaldownscale.R:607`) | Stop-gap: `.daytohour(prec/24, Spline=FALSE)`. Method choice: action 1. | Tested |
 | **E4** (T8) | **Extra wet days go to the driest days**, not the wettest as intended. Affects downscaled and bias-corrected rain. | `rainadjustv()` (`src/mesoclimCpp.cpp:709`), used through `rainadjustm()` by `precipdownscale()`, `precipcorrect()` and `precipcorrect_apply()` | Sort `rrain` in descending order | Tested |
 | **E5** (SP-05) | **Dry periods give all `NaN` rain; runs under 10 timesteps fail.** 0/0 when a cell's total is zero, and a 10-step moving average on a shorter series. | `rainadjustv()` (`src/mesoclimCpp.cpp:731`); `.mav()` (`R/workerfunctions.R:72`), called at `R/spatialdownscale.R:759` and `R/biascorrect_functions.R:229, 298` | Return zeros if `rtot<=0` or `rsum==0`; limit the window to the series length | Tested |
 | **E6** (T1) | **Hourly temperature jumps at midnight**, by up to 5.0 °C in Cornwall and 6.2 °C in Devon (ERA5 test, January–August 2024). See *Detail* below. | `hourlytempv()` (`src/mesoclimCpp.cpp:418`), `tempintdayCpp()` (`:356`) | Replace with one continuous curve across days. **Don't use `st > dl`**, suggested here earlier: it makes the jumps worse. | Tested; fix tested as an R prototype |
 | **E7** (T2) | **FIXED 30 Dec 2026.** Cells used other cells' coordinates, cut to whole degrees: up to 3.2 °C error on a UK-wide test grid, 0.7 °C on the SW sample. | `temp_dailytohourly()` (`R/temporaldownscale.R`); `hourlytempm()` (`src/mesoclimCpp.cpp`) | Removed `t()`; `lat`/`lon` now `double`. The `t()` in `swrad_dailytohourly()` is correct: it matches its row-order `values()` call. | Tested; regression test added |
-| **E8** (SP-02) | **Daily diffuse radiation is about 28% too low** (96.7 against 134.6 W/m² from the hourly route). The partition multiplies clear-sky radiation by itself instead of by the clear-sky fraction. Only with `terrainshade=TRUE`. | `swdownscale()`, daily branch (`R/spatialdownscale.R:485, 495, 520–528`) | Use the clear-sky fraction (`csf`) at `:485`, and weight hours by clear-sky radiation when averaging to days | Tested |
+| **E8** (SP-02) | **Daily diffuse radiation is wrong:** 94 against 134 W/m² from the hourly route in May, but 27 against 19 W/m² in ERA5 for January. Only with `terrainshade=TRUE`. See *Detail* below. | `swdownscale()`, daily branch (`R/spatialdownscale.R`) | Use the clear-sky fraction **and** weight hours by radiation; either alone is not enough | Tested; fix tested as a prototype |
 | **E9** (SP-07) | **Cold-air drainage is applied in the daytime.** `swrad=0` is hard-coded: 16% of 10:00–15:00 cell-hours qualify, and none do with real radiation. Hourly route only; the daily `tmin` use is intended. | `temphrly_downscale()` (`R/spatialdownscale.R:263`) | Pass `swrad` to `.cad_conditions()` | Tested |
 | **E10** (SP-06) | **Wind direction lookup is always `NA`** (lat/long used on a projected raster), so it falls back to an arithmetic mean of angles. Wrong shelter sector on 2 of 31 days, by up to 163°. | `winddownscale()` (`R/spatialdownscale.R:590–593`) | Extract at the centre in the raster's own CRS; fall back to a vector mean | Tested |
 | **E11** (SP-03) | **Basins are wrongly merged on grids over 250 × 250 cells.** On `lizard50m.tif`, 587 basins become 468 and the largest grows from 4% to 22% of the area. Affects cold-air drainage. | `basindelin()` (`R/climatefunctions.R:122`); then remove `.basindelin_big()`, `.docolumn()` and `.basinmosaic()` (`R/workerfunctions.R:833, 799, 660`) | Always use `.basindelin()`: 0.2 s, against 1.7 s for the tiled version | Tested |
-| **E12** (SP-19) | **Sky view is too low:** 0.702 against 0.750 for a 30° horizon. | `calculate_terrain_shading()` (`R/climatefunctions.R:730`) | Remove `sv<-tan(sv)` | Tested |
+| **E12** (SP-19) | **Sky view is wrong:** too low for even horizons (0.702 against 0.750 at 30°), too high for one-sided slopes and valleys (0.838 against 0.750). See *Detail* below. | `calculate_terrain_shading()` (`R/climatefunctions.R:718`) | Average `1/(1+h^2)` over directions. **Removing `sv<-tan(sv)` alone**, suggested here earlier, makes slopes and valleys worse | Tested; fix tested as a prototype |
 
-#### E1 resolution, E2 and E6 detail
+#### E1 resolution; E2, E6, E8 and E12 detail
 
 **E1: longwave sign (fixed)**
 - `lwdownscale()` now scales clear-sky emissivity by fine-scale temperature and humidity, keeping the coarse cloud effect (similar to TopoSCALE [2]). New arguments: `rh`, `rhf`, `tsf`.
 - Longwave now changes by −2.9 W/m² per 100 m on the sample data, as observed in the Swiss Alps [1]; the old code gave +3.3.
 - Longwave emitted by surrounding terrain is now included. Still to check: emissivity coefficients (action 3) and sky view (E12).
 
-**E2: air mass**
+**E2: clear-sky radiation**
 - `35·cos z/√(1224cos²z+1)` stays near 1 at every sun angle and falls to 0 at the horizon. Without the `cos z` in the numerator it follows the standard values [3], reaching 35 at the horizon (about 38 in [3]).
 - Aerosol transmission is a power of air mass, `0.935^m` [4, 5], not `0.935 × m`.
 
@@ -86,6 +86,12 @@ These come from the 15 December 2026 optimisation review (`analyses/mesoclim_opt
 | 80° | 0.99 | 5.68 | 5.59 | 191 | 118 | +61% |
 
 - **Functions whose results will change (no edit needed):** `swdownscale()`, `swrad_dailytohourly()`, `.clearskyraddaily()`, `checkinputs()`, and the C++ `clearskyradhCpp()`, `clearskyraddCpp()` and `clearskyradmCpp()`.
+- **Dew point units:** `u = exp(0.1133 − log(3.78) + 0.0393·Td)` needs `Td` in °F [6], but the code passes °C, giving 0.47 cm of water vapour instead of 2.4 cm at the default 15 °C and 80% humidity. Use `Td*1.8 + 32`. This lowers clear-sky radiation by a further 5–7%.
+- **Night guard (R only):** the corrected air mass is always positive, so add `Ic[sa<=0]<-0`; otherwise night values are negative. The C++ version already checks.
+- **Daily mean at 50°N (W/m²), current → air mass and aerosol fixed → °F as well:** June 406 → 376 → 359; March 222 → 192 → 183; December 67 → 45 → 42.
+- **Cloud-free ERA5 hours, January, zenith 71–84°:** bias is +26% now, −9% with air mass and aerosol fixed, −13% with °F as well. RMSE is 54, 19 and 27 W/m².
+- **Cap at 1:** `swdownscale()` limits the clear-sky fraction to 1. With lower clear-sky values this would remove real radiation: 1.4% of the ERA5 January total (2.8% with °F), against none now. Decide how to keep the excess, for example by reapplying it after the elevation adjustment.
+- **Limits:** spreading January daily totals over hours isn't improved (RMSE 19.8 → 20.6 W/m²), because diffuse light under cloud is flatter through the day than clear-sky radiation. Summer has not been tested against observations.
 - **Recheck after the fix:** `.cfcelev()`, whose elevation adjustment of the clear-sky fraction is an empirical fit, may have been fitted with the faulty clear-sky values.
 - **Fix at the same time:** `clearskyraddCpp()` (`src/mesoclimCpp.cpp:280`) uses `j / 60`, which is integer division, so each minute takes the value at the start of its hour. Use `j / 60.0`.
 
@@ -129,6 +135,35 @@ Before the first dawn, use day 1's `Tss` 24 hours earlier; after the last sunset
 - Not covered by the prototype: missing values, dawn falling on the previous UTC day (assign each dawn and peak to the UTC day it falls in), and polar day or night (`dl` of 24 or 0).
 - Regression tests: exact daily minimum and maximum, a limit on midnight steps, the special cases above, and RMSE against the January ERA5 sample (`era5_sample.nc`; over 40 cells: current code 1.03 °C, prototype 0.92 °C).
 - Results that will change: hourly temperature, humidity and longwave, and daily means (average bias in Cornwall −0.24 → −0.10 °C). Do this before recalibrating the coastal coefficients (action 2).
+
+**E8: daily diffuse radiation**
+- `csrfh<-.ehr(csrf)` uses clear-sky radiation where the clear-sky fraction (`csf`) is needed, so every day is treated as cloudless. The daily mean is then applied to all 24 hours equally, including night, when the diffuse fraction is 1.
+- Fix: `csfh<-.ehr(.is(csf))`; `rad<-cs*csfh`; `m<-.ehr(.hourtoday(rad))`; `swradfh<-ifelse(m>0, rad/m*swradfh, swradfh)`.
+
+| W/m² | Mean diffuse, May | RMSE against hourly route | RMSE of total, terrain × 8 |
+|---|---|---|---|
+| Hourly route | 133.5 | – | – |
+| Current code | 94.3 | 40.8 | 5.0 |
+| Clear-sky fraction only | 145.2 | 15.2 | 3.3 |
+| Weighting only | 35.5 | 98.2 | 6.2 |
+| **Both** | **133.6** | **0.3** | **0.6** |
+
+- Against ERA5 diffuse radiation (January), RMSE falls from 13.9 to 4.1 W/m².
+- Regression test: daily diffuse and total match the hourly route on flat and steep terrain.
+
+**E12: sky view**
+- Two errors: `tan()` is applied to a mean angle, and cos² is applied after averaging the horizon angles instead of before. They partly cancel on uneven horizons.
+- Fix: `h` is already a tangent, so use `sv<-sv+1/(1+h^2)` in the loop, keep `sv<-sv/steps`, and delete the `tan()` and `cos()` lines.
+
+| Horizon | Exact | Current | `tan()` removed only | Proposed |
+|---|---|---|---|---|
+| 30° all round | 0.750 | 0.702 | 0.750 | 0.750 |
+| 70° all round | 0.117 | 0.853 | 0.117 | 0.117 |
+| Cliff, 60° on one side | 0.625 | 0.702 | 0.750 | 0.625 |
+| Valley, 45° sides, open ends | 0.750 | 0.838 | 0.854 | 0.750 |
+
+- `swdownscale()` always recalculates sky view, ignoring one supplied to `spatialdownscale()`; let it accept the supplied raster. Recalculate any saved sky view rasters.
+- Regression test: the horizons above against exact values.
 
 #### Errors for specific inputs
 
@@ -269,3 +304,4 @@ The causes were confirmed by reading the code. Except where noted, the figures a
 | 2026-12-30 | `lw_dailytohourly()` now uses the same clear-sky emissivity as `lwdownscale()` (shared `.clearskyem()`); `hrpres` argument and year filter (E13) removed; `.dewpoint()` deleted; vignette 3 and help page updated; tests added in `test-temporaldownscale.R`. |
 | 2026-12-30 | E7 fixed: `temp_dailytohourly()` uses each cell's own exact coordinates; regression test added in `test-temporaldownscale.R`. |
 | 2026-12-30 | E6: earlier suggested fix (`st > dl`) found to make the jumps worse; replaced by a tested proposal for a continuous curve across days. No package code changed. |
+| 2026-12-30 | E2, E8 and E12 rechecked with prototypes. E2: dew point units, night guard and cap added. E8: error changes sign with season; both parts of the fix are needed. E12: earlier suggested fix replaced. No package code changed. |
