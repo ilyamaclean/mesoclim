@@ -29,11 +29,13 @@ from daily data.
 \details{
 Daytime temperatures are assumed to follow a sine curve with a peak a
 short while after solar noon. After dusk, the temperatures are assumed to decay
-exponentially reaching a minimum at dawn. The day in which tmx and tmn fall is
-assumed to match UTC days. The parameter \code{stre} controls the speed of decay of
-night time temperatures with time. A value of zero ensures values drop to minimum
-at dawn the following day, but trial and error indicates in most circumstances
-temperatures decay faster than this. The default value of 0.09 is an optimal
+exponentially, reaching the next day's minimum at dawn. The curve is continuous
+across days: temperatures at midnight are adjusted to lie within the range of both
+adjoining days, or midway between them if their ranges don't overlap. Hourly values
+match \code{tmn} and \code{tmx} for each UTC day exactly, so steps at midnight can remain where
+the coldest or warmest time of day is close to 00:00 UTC. Days with missing values are returned
+as NA. The parameter \code{srte} (greater than zero) controls the speed of decay of night
+time temperatures with time, smaller values giving faster decay. The default value of 0.09 is an optimal
 value derived using ERA5 data for western Europe, but performs reasonably well
 globally
 }

@@ -72,3 +72,57 @@ test_that("temp_dailytohourly uses each cell's own coordinates", {
   }))
   expect_equal(terra::values(hourly), expected, ignore_attr = TRUE, tolerance = 1e-6)
 })
+
+day_range <- function(x) apply(matrix(x, nrow = 24), 2, range)
+midnight_steps <- function(x) abs(diff(x))[24 * seq_len(length(x) / 24 - 1)]
+days_from <- function(start, n) as.POSIXlt(seq(as.POSIXct(start, tz = "UTC"), by = "day", length.out = n))
+
+test_that("temp_dailytohourly matches daily extremes without jumps", {
+  tmn <- c(4, 9, 3, 8, 10, 5)
+  tmx <- c(12, 16, 11, 19, 14, 13)
+  # Includes places where dawn or the warmest hour falls on another UTC day, and polar day and night
+  for (start in c("2018-06-19", "2018-12-19", "2018-03-19")) {
+    for (lat in c(-70, -35, 0, 50, 60, 66, 75)) {
+      for (long in c(-170, -120, -5, 60, 95, 150)) {
+        hourly <- temp_dailytohourly(tmn, tmx, days_from(start, 6), lat = lat, long = long)
+        label <- paste(start, lat, long)
+        expect_equal(day_range(hourly), rbind(tmn, tmx), ignore_attr = TRUE, label = label)
+        # With small changes between days, no hour should differ much from the next
+        settled <- 6 + tmn / 10
+        hourly <- temp_dailytohourly(settled, settled + 8, days_from(start, 6), lat = lat, long = long)
+        expect_lt(max(abs(diff(hourly))), 4.5, label = label)
+      }
+    }
+  }
+  steps <- midnight_steps(temp_dailytohourly(tmn, tmx, days_from("2018-05-01", 6), 50, -5))
+  expect_lt(max(steps), 1)
+})
+
+test_that("temp_dailytohourly leaves only missing days empty", {
+  tmn <- c(4, 9, NA, 8, 10)
+  tmx <- c(12, 16, 11, 19, 14)
+  tme <- days_from("2018-05-01", 5)
+  hourly <- matrix(temp_dailytohourly(tmn, tmx, tme, 50, -5), nrow = 24)
+  expect_equal(colSums(is.na(hourly)), c(0, 0, 24, 0, 0))
+  expect_equal(apply(hourly[, -3], 2, range), rbind(tmn, tmx)[, -3], ignore_attr = TRUE)
+})
+
+test_that("temp_dailytohourly handles equal minimum and maximum temperatures", {
+  tmn <- terra::rast(matrix(8, 2, 2), extent = terra::ext(170000, 190000, 30000, 50000), crs = "EPSG:27700")
+  tmn <- c(tmn, tmn + 1)
+  hourly <- terra::values(temp_dailytohourly(tmn, tmn, tme = days_from("2018-05-01", 2)))
+  expect_equal(hourly, matrix(rep(c(8, 9), each = 96), 4), ignore_attr = TRUE)
+})
+
+test_that("temp_dailytohourly is close to hourly ERA5 temperatures", {
+  era5 <- terra::rast(system.file("extdata/era5raw/era5_sample.nc", package = "mesoclim"), "t2m")
+  xy <- terra::crds(era5[[1]], na.rm = FALSE)
+  observed <- terra::values(era5) - 273.15
+  tme <- as.POSIXlt(terra::time(era5)[seq(1, 744, 24)], tz = "UTC")
+  modelled <- t(sapply(seq_len(nrow(xy)), function(i) {
+    daily <- day_range(observed[i, ])
+    temp_dailytohourly(daily[1, ], daily[2, ], tme, lat = xy[i, 2], long = xy[i, 1])
+  }))
+  expect_lt(sqrt(mean((modelled - observed)^2)), 0.95)
+  expect_lt(max(apply(modelled, 1, midnight_steps)), 1)
+})

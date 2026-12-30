@@ -14,11 +14,13 @@
 #' @export
 #' @details Daytime temperatures are assumed to follow a sine curve with a peak a
 #' short while after solar noon. After dusk, the temperatures are assumed to decay
-#' exponentially reaching a minimum at dawn. The day in which tmx and tmn fall is
-#' assumed to match UTC days. The parameter `stre` controls the speed of decay of
-#' night time temperatures with time. A value of zero ensures values drop to minimum
-#' at dawn the following day, but trial and error indicates in most circumstances
-#' temperatures decay faster than this. The default value of 0.09 is an optimal
+#' exponentially, reaching the next day's minimum at dawn. The curve is continuous
+#' across days: temperatures at midnight are adjusted to lie within the range of both
+#' adjoining days, or midway between them if their ranges don't overlap. Hourly values
+#' match `tmn` and `tmx` for each UTC day exactly, so steps at midnight can remain where
+#' the coldest or warmest time of day is close to 00:00 UTC. Days with missing values are returned
+#' as NA. The parameter `srte` (greater than zero) controls the speed of decay of night
+#' time temperatures with time, smaller values giving faster decay. The default value of 0.09 is an optimal
 #' value derived using ERA5 data for western Europe, but performs reasonably well
 #' globally
 #' @keywords temporal
@@ -58,8 +60,6 @@ temp_dailytohourly <- function(tmn, tmx, tme = NA, lat = NA, long = NA, srte = 0
     if (inherits(lat, "logical")) stop("lat must be provided unless tmn and tmx are SpatRasts")
     if (inherits(long, "logical")) stop("long must be provided unless tmn and tmx are SpatRasts")
     if (length(tme) != length(tmn)) stop("length of tme must be the same as length of tmn")
-    # Requires tmx to differ from tmn
-    if(any(tmn==tmx)) tmx[which(tmn==tmx)]<-tmn[which(tmn==tmx)]+0.01
     th<-hourlytempv(tmn,tmx,year,mon,day,lat,long,srte)
   } else if (inherits(tmn, "SpatRaster")) {
     ll<-.latslonsfromr(tmn)
